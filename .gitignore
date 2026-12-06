@@ -1,0 +1,8 @@
+# Datos reales del negocio: NO subir
+pos.db
+respaldos/
+tickets/
+cierres/
+__pycache__/
+*.pyc
+.venv/
