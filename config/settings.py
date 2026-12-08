@@ -64,6 +64,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "caja.context.negocio",
             ],
         },
     },
@@ -130,5 +131,5 @@ MAILERS = {
 }
 
 LOGIN_URL = 'login'
-LOGIN_REDIRECT_URL = 'venta'
+LOGIN_REDIRECT_URL = 'panel'
 LOGOUT_REDIRECT_URL = 'login'

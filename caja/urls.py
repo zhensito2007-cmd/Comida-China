@@ -3,9 +3,10 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path("", views.venta, name="venta"),
+    path("", views.panel, name="panel"),
+    path("venta/", views.venta, name="venta"),
     path("venta/crear/", views.crear_venta, name="crear_venta"),
     path("boleta/<int:pk>/", views.boleta, name="boleta"),
     path("boleta/<int:pk>/imprimir/", views.imprimir_usb, name="imprimir_usb"),
-    path("ventas/", views.ventas, name="ventas"),
+    path("historial/", views.historial, name="historial"),
 ]

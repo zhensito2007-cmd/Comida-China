@@ -1,18 +1,15 @@
 {% extends "caja/base.html" %}
-{% block title %}Ventas del día{% endblock %}
+{% load formato %}
+{% block title %}Boletas e historial{% endblock %}
 {% block content %}
-<form method="get" class="noprint" style="display:flex;gap:8px;margin-bottom:14px">
-  <input type="date" name="fecha" value="{{ dia|date:'Y-m-d' }}"><button>Ver</button>
-</form>
-<h2>{{ dia|date:"d-m-Y" }}: {{ n }} ventas, total ${{ total|floatformat:0 }}</h2>
-<table style="width:100%;background:#fff;border-collapse:collapse">
-  <tr style="text-align:left;border-bottom:2px solid var(--borde)"><th style="padding:8px">N°</th><th>Hora</th><th>Nota</th><th style="text-align:right">Total</th><th></th></tr>
-  {% for v in ventas %}
-  <tr style="border-bottom:1px solid #eee">
-    <td style="padding:8px">#{{ v.pk }}</td><td>{{ v.fecha|time:"H:i" }}</td><td>{{ v.nota }}</td>
-    <td style="text-align:right">${{ v.total }}</td>
-    <td style="text-align:right"><a href="{% url 'boleta' v.pk %}">Ver / reimprimir</a></td>
-  </tr>
-  {% empty %}<tr><td colspan="5" style="padding:14px"><em>Sin ventas este día.</em></td></tr>{% endfor %}
-</table>
+<div class="cabecera">
+  <div><h1>Boletas e historial</h1><p>{{ dia|date:"d-m-Y" }}: {{ n }} ventas, total {{ total|peso }}</p></div>
+  <form method="get" style="display:flex;gap:8px"><input type="date" name="fecha" value="{{ dia|date:'Y-m-d' }}"><button class="btn btn-secundario">Ver</button></form>
+</div>
+<div class="tarjeta tabla-caja"><table class="tabla">
+  <thead><tr><th>N°</th><th>Hora</th><th>Nota</th><th class="der">Total</th><th></th></tr></thead><tbody>
+  {% for v in ventas %}<tr><td>#{{ v.pk }}</td><td>{{ v.fecha|time:"H:i" }}</td><td>{{ v.nota }}</td><td class="der">{{ v.total|peso }}</td>
+    <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'boleta' v.pk %}"><svg class="ic" style="width:16px;height:16px"><use href="#i-imprimir"/></svg>Ver / reimprimir</a></td></tr>
+  {% empty %}<tr><td colspan="5" class="vacio">Sin ventas este día.</td></tr>{% endfor %}
+  </tbody></table></div>
 {% endblock %}

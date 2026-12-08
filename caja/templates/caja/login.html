@@ -1,10 +1,11 @@
 {% extends "caja/base.html" %}
+{% block title %}Entrar{% endblock %}
 {% block content %}
-<form method="post" style="max-width:320px;margin:60px auto;display:grid;gap:12px">
-  <h2>Comida China</h2>{% csrf_token %}
-  {% if form.errors %}<div class="msg error">Usuario o contraseña incorrectos.</div>{% endif %}
-  <input type="text" name="username" placeholder="Usuario" autofocus>
-  <input type="password" name="password" placeholder="Contraseña">
-  <button>Entrar</button>
+<form method="post" class="tarjeta">{% csrf_token %}
+  <h2 style="font-size:1.4rem;margin-bottom:16px">Comida China</h2>
+  {% if form.errors %}<div class="alerta">Usuario o contraseña incorrectos.</div>{% endif %}
+  <div class="campo"><label for="u">Usuario</label><input type="text" id="u" name="username" autofocus autocomplete="username"></div>
+  <div class="campo"><label for="p">Contraseña</label><input type="password" id="p" name="password" autocomplete="current-password"></div>
+  <button class="btn btn-primario btn-bloque btn-grande">Entrar</button>
 </form>
 {% endblock %}

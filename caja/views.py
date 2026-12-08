@@ -1,10 +1,11 @@
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Count, Sum
+from django.db.models.functions import TruncDate
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -13,6 +14,27 @@ from django.views.decorators.http import require_POST
 from .boleta import calcular_totales, texto_boleta
 from .impresion import ErrorImpresora, imprimir
 from .models import Categoria, Config, DetalleVenta, Producto, Venta
+
+
+@login_required
+def panel(request):
+    hoy = timezone.localdate()
+    r = Venta.objects.filter(fecha__date=hoy).aggregate(n=Count("id"), total=Sum("total"))
+    n, total = r["n"] or 0, r["total"] or 0
+    top = list(DetalleVenta.objects.filter(venta__fecha__date=hoy).values("nombre")
+               .annotate(c=Sum("cantidad")).order_by("-c", "nombre")[:5])
+    for p in top:
+        p["pct"] = round(p["c"] * 100 / top[0]["c"])
+    dias = [hoy - timedelta(days=i) for i in range(6, -1, -1)]
+    por_dia = {d["dia"]: d["t"] for d in Venta.objects.filter(fecha__date__gte=dias[0])
+               .annotate(dia=TruncDate("fecha")).values("dia").annotate(t=Sum("total"))}
+    mayor = max(por_dia.values(), default=0)
+    semana = [{"dia": d, "total": por_dia.get(d, 0),
+               "pct": round(por_dia.get(d, 0) * 100 / mayor) if mayor else 0} for d in dias]
+    return render(request, "caja/panel.html", {
+        "hoy": hoy, "n": n, "total": total, "promedio": round(total / n) if n else 0,
+        "top": top, "semana": semana, "ultimas": Venta.objects.all()[:8],
+    })
 
 
 @login_required
@@ -87,7 +109,7 @@ def imprimir_usb(request, pk):
 
 
 @login_required
-def ventas(request):
+def historial(request):
     try:
         dia = datetime.strptime(request.GET.get("fecha", ""), "%Y-%m-%d").date()
     except ValueError:

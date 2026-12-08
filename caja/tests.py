@@ -88,6 +88,41 @@ class VentaTests(TestCase):
         self.assertContains(r, "no está configurada")
 
 
+class PanelTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("caja", password="x")
+        self.client.login(username="caja", password="x")
+
+    def test_panel_vacio(self):
+        r = self.client.get("/")
+        self.assertContains(r, "Todavía no se ha registrado ninguna venta")
+        self.assertEqual(r.context["n"], 0)
+
+    def test_panel_con_ventas_reales(self):
+        te = Producto.objects.create(codigo="006", nombre="Té", precio=1000)
+        arroz = Producto.objects.create(codigo="004", nombre="Arroz", precio=4500)
+        for items in ([{"id": te.id, "cantidad": 3}], [{"id": arroz.id, "cantidad": 1}, {"id": te.id, "cantidad": 1}]):
+            self.client.post("/venta/crear/", json.dumps({"items": items}), content_type="application/json")
+        r = self.client.get("/")
+        self.assertEqual((r.context["n"], r.context["total"], r.context["promedio"]), (2, 8500, 4250))
+        self.assertEqual([(p["nombre"], p["c"]) for p in r.context["top"]], [("Té", 4), ("Arroz", 1)])
+        self.assertEqual(r.context["semana"][-1]["total"], 8500)
+        self.assertContains(r, "$8.500")        # formato chileno con punto de miles
+        self.assertContains(r, "$4.250")
+
+    def test_navegacion_lateral_y_paginas(self):
+        r = self.client.get("/venta/")
+        for texto in ("Panel principal", "Nueva venta", "Boletas e historial"):
+            self.assertContains(r, texto)
+        self.assertNotContains(r, "Administración avanzada")   # solo para administradores
+        self.assertEqual(self.client.get("/historial/").status_code, 200)
+
+    def test_admin_ve_enlace_avanzado(self):
+        User.objects.create_superuser("jefe", password="x")
+        self.client.login(username="jefe", password="x")
+        self.assertContains(self.client.get("/"), "Administración avanzada")
+
+
 class ImportarTests(TestCase):
     def test_importa_desde_pos_db(self):
         with tempfile.TemporaryDirectory() as d:
