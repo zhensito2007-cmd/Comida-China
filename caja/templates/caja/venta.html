@@ -1,0 +1,123 @@
+{% extends "caja/base.html" %}
+{% block title %}Nueva venta{% endblock %}
+{% block head %}
+<style>
+  .pos{display:grid;grid-template-columns:1fr 360px;gap:18px;align-items:start}
+  @media (max-width:1000px){.pos{grid-template-columns:1fr}}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .chips button{border-radius:999px}.chips button.on{background:var(--primary);border-color:var(--primary);color:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+  .prod{background:#fff;border:1px solid var(--borde);border-radius:var(--radio);padding:14px;text-align:left;color:var(--txt);
+        display:flex;flex-direction:column;gap:6px;min-height:92px;cursor:pointer;font:inherit;box-shadow:var(--sombra)}
+  .prod:hover{border-color:var(--primary);background:var(--primary-soft)}
+  .prod b{font-size:1rem}.prod span{color:var(--primary);font-weight:700;margin-top:auto}.prod small{color:var(--muted)}
+  .carro{position:sticky;top:20px}
+  .fila{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:10px 0;border-bottom:1px solid #efece7}
+  .fila .ctl{display:flex;gap:8px;align-items:center}
+  .total{font-size:1.7rem;font-weight:800;display:flex;justify-content:space-between;margin:14px 0}
+</style>
+{% endblock %}
+{% block content %}
+{{ productos|json_script:"datos-productos" }}
+<div class="cabecera"><div><h1>Nueva venta</h1><p>Toca los productos para armar el pedido.</p></div></div>
+<div class="pos">
+  <section>
+    <div class="chips" id="tabs"></div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <aside class="tarjeta carro">
+    <h2>Pedido</h2>
+    <div id="lineas"><em>Toca un producto para agregarlo.</em></div>
+    <div class="total"><span>Total</span><span id="total">$0</span></div>
+    <input type="text" id="nota" placeholder="Nota (mesa, nombre, para llevar)" style="margin-bottom:10px">
+    <div style="display:flex;gap:8px">
+      <button id="cobrar" class="btn btn-primario btn-grande" style="flex:1">Cobrar e imprimir</button>
+      <button id="vaciar" class="btn btn-peligro">Vaciar</button>
+    </div>
+    <div id="error" class="alerta" style="display:none;margin-top:10px"></div>
+  </aside>
+</div>
+{% csrf_token %}
+<script>
+const productos = JSON.parse(document.getElementById("datos-productos").textContent);
+const fmt = n => "$" + n.toLocaleString("es-CL");
+let categoria = null, carro = [];   // carro: {id, variante, cantidad}
+
+const porId = Object.fromEntries(productos.map(p => [p.id, p]));
+const precioDe = l => (l.variante ? porId[l.id].var_precio : porId[l.id].precio);
+const nombreDe = l => porId[l.id].nombre + (l.variante ? " (" + porId[l.id].var_nombre + ")" : "");
+
+function agregar(id, variante) {
+  const l = carro.find(x => x.id === id && x.variante === variante);
+  l ? l.cantidad++ : carro.push({id, variante, cantidad: 1});
+  dibujar();
+}
+function dibujarProductos() {
+  const cats = [...new Set(productos.map(p => p.categoria))];
+  const tabs = document.getElementById("tabs");
+  tabs.innerHTML = "";
+  [["Todas", null], ...cats.map(c => [c, c])].forEach(([txt, val]) => {
+    const b = document.createElement("button");
+    b.className = "btn btn-secundario" + (categoria === val ? " on" : ""); b.textContent = txt;
+    b.onclick = () => { categoria = val; dibujarProductos(); };
+    tabs.appendChild(b);
+  });
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  productos.filter(p => !categoria || p.categoria === categoria).forEach(p => {
+    const b = document.createElement("button");
+    b.className = "prod";
+    b.innerHTML = `<b></b><span>${fmt(p.precio)}</span>`;
+    b.querySelector("b").textContent = p.nombre;
+    b.onclick = () => agregar(p.id, false);
+    grid.appendChild(b);
+    if (p.var_nombre && p.var_precio !== null) {
+      const v = document.createElement("button");
+      v.className = "prod";
+      v.innerHTML = `<b></b><small></small><span>${fmt(p.var_precio)}</span>`;
+      v.querySelector("b").textContent = p.nombre;
+      v.querySelector("small").textContent = p.var_nombre;
+      v.onclick = () => agregar(p.id, true);
+      grid.appendChild(v);
+    }
+  });
+}
+function dibujar() {
+  const cont = document.getElementById("lineas");
+  cont.innerHTML = carro.length ? "" : "<em>Toca un producto para agregarlo.</em>";
+  let total = 0;
+  carro.forEach((l, i) => {
+    total += precioDe(l) * l.cantidad;
+    const f = document.createElement("div"); f.className = "fila";
+    const n = document.createElement("div"); n.textContent = nombreDe(l);
+    const s = document.createElement("div"); s.textContent = fmt(precioDe(l) * l.cantidad);
+    const c = document.createElement("div"); c.className = "ctl";
+    const menos = document.createElement("button"); menos.className = "btn btn-secundario btn-chico"; menos.textContent = "−";
+    const mas = document.createElement("button"); mas.className = "btn btn-secundario btn-chico"; mas.textContent = "+";
+    const q = document.createElement("span"); q.textContent = l.cantidad;
+    menos.onclick = () => { l.cantidad--; if (l.cantidad < 1) carro.splice(i, 1); dibujar(); };
+    mas.onclick = () => { l.cantidad++; dibujar(); };
+    c.append(menos, q, mas);
+    f.append(n, s, c);
+    cont.appendChild(f);
+  });
+  document.getElementById("total").textContent = fmt(total);
+}
+document.getElementById("vaciar").onclick = () => {
+  if (!carro.length) return;
+  confirmar("Se quitarán todos los productos del pedido.", () => { carro = []; dibujar(); }, {titulo: "¿Vaciar el pedido?", boton: "Vaciar"});
+};
+document.getElementById("cobrar").onclick = async () => {
+  const err = document.getElementById("error"); err.style.display = "none";
+  if (!carro.length) { err.textContent = "El pedido está vacío."; err.style.display = "block"; return; }
+  const r = await fetch("{% url 'crear_venta' %}", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value},
+    body: JSON.stringify({items: carro, nota: document.getElementById("nota").value}),
+  });
+  const d = await r.json();
+  if (r.ok) { location.href = d.url; } else { err.textContent = d.error || "Error"; err.style.display = "block"; }
+};
+dibujarProductos(); dibujar();
+</script>
+{% endblock %}

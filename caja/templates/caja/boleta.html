@@ -1,0 +1,28 @@
+{% extends "caja/base.html" %}
+{% block title %}Boleta #{{ venta.pk }}{% endblock %}
+{% block head %}
+<style>
+  .papel { background:#fff; border:1px solid var(--borde); box-shadow:var(--sombra); padding:14px; margin:0; font-family:"Courier New",monospace;
+           font-size:13px; line-height:1.25; white-space:pre; overflow-x:auto; }
+  .papel.p58 { width:calc(32ch + 28px); } .papel.p80 { width:calc(48ch + 28px); }
+  .acciones { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 16px; }
+  @page { margin:0; }
+  @media print {
+    .papel { border:0; padding:2mm; margin:0; font-size:11pt; width:auto; }
+    .papel.p58 { width:58mm; } .papel.p80 { width:80mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="cabecera"><div><h1>Boleta #{{ venta.pk }}</h1><p>Comprobante interno de venta (no es boleta electrónica del SII)</p></div></div>
+<div class="acciones noprint">
+  <button class="btn btn-primario" onclick="window.print()"><svg class="ic"><use href="#i-imprimir"/></svg>Imprimir (navegador)</button>
+  {% if usb %}
+  <form method="post" action="{% url 'imprimir_usb' venta.pk %}" style="margin:0">{% csrf_token %}
+    <button class="btn btn-secundario">Imprimir en impresora USB</button></form>
+  {% endif %}
+  <a class="btn btn-secundario" href="{% url 'venta' %}">Nueva venta</a>
+</div>
+<div class="papel p{{ papel }}">{{ texto }}</div>
+{% if auto %}<script>window.addEventListener("load", () => setTimeout(() => window.print(), 300));</script>{% endif %}
+{% endblock %}

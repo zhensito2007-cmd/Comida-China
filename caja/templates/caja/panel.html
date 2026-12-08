@@ -1,0 +1,30 @@
+{% extends "caja/base.html" %}
+{% load formato %}
+{% block title %}Panel principal{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <div><h1>Panel principal</h1><p>{{ hoy|date:"l j \d\e F \d\e Y"|capfirst }}</p></div>
+  <a class="btn btn-primario btn-grande" href="{% url 'venta' %}"><svg class="ic"><use href="#i-venta"/></svg>Nueva venta</a>
+</div>
+<div class="grid-tarjetas">
+  <div class="tarjeta dato"><small>Ventas de hoy</small><b>{{ n }}</b></div>
+  <div class="tarjeta dato"><small>Ingresos de hoy</small><b>{{ total|peso }}</b></div>
+  <div class="tarjeta dato"><small>Venta promedio</small><b>{{ promedio|peso }}</b></div>
+</div>
+<div class="dos-col" style="margin-bottom:18px">
+  <section class="tarjeta"><h2>Últimos 7 días</h2>
+    <div class="barras">{% for d in semana %}<div title="{{ d.total|peso }}"><i style="height:{{ d.pct }}%"></i>{{ d.dia|date:"D"|slice:":3" }}</div>{% endfor %}</div>
+  </section>
+  <section class="tarjeta top"><h2>Más vendidos hoy</h2>
+    {% if top %}<ul>{% for p in top %}<li><div class="linea"><span>{{ p.nombre }}</span><b>{{ p.c }}</b></div><div class="tira"><i style="width:{{ p.pct }}%"></i></div></li>{% endfor %}</ul>
+    {% else %}<div class="vacio">Aún no hay ventas hoy.</div>{% endif %}
+  </section>
+</div>
+<section class="tarjeta tabla-caja"><h2 style="padding:18px 18px 0">Últimas ventas</h2>
+  <table class="tabla"><thead><tr><th>N°</th><th>Hora</th><th>Nota</th><th class="der">Total</th><th></th></tr></thead><tbody>
+  {% for v in ultimas %}<tr><td>#{{ v.pk }}</td><td>{{ v.fecha|date:"d-m H:i" }}</td><td>{{ v.nota }}</td><td class="der">{{ v.total|peso }}</td>
+    <td class="der"><a href="{% url 'boleta' v.pk %}">Ver</a></td></tr>
+  {% empty %}<tr><td colspan="5" class="vacio">Todavía no se ha registrado ninguna venta.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endblock %}
