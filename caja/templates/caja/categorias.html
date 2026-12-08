@@ -1,0 +1,23 @@
+{% extends "caja/base.html" %}
+{% block title %}Categorías{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <div><h1>Categorías</h1><p>Así se agrupan los productos en la pantalla de ventas.</p></div>
+  <button class="btn btn-primario" data-modal="{% url 'categoria_nueva' %}"><svg class="ic"><use href="#i-mas"/></svg>Nueva categoría</button>
+</div>
+<div class="tarjeta tabla-caja"><table class="tabla apilable">
+  <thead><tr><th>Nombre</th><th>Productos</th><th></th></tr></thead><tbody>
+  {% for c in categorias %}
+  <tr>
+    <td><b>{{ c.nombre }}</b></td>
+    <td>{% if c.n %}<a href="{% url 'productos' %}?categoria={{ c.pk }}&estado=todos">{{ c.n }} producto{{ c.n|pluralize }}</a>{% else %}<span class="ayuda">Sin productos</span>{% endif %}</td>
+    <td class="der"><div class="fila-acciones">
+      <button class="btn btn-secundario btn-chico" data-modal="{% url 'categoria_editar' c.pk %}">Editar</button>
+      <form method="post" action="{% url 'categoria_eliminar' c.pk %}" data-titulo="¿Eliminar categoría?" data-boton="Eliminar"
+            data-confirm="Se eliminará la categoría «{{ c.nombre }}».">{% csrf_token %}
+        <button class="btn btn-peligro btn-chico" {% if c.n %}disabled title="Tiene productos: muévelos antes de eliminarla"{% endif %}>Eliminar</button></form>
+    </div></td>
+  </tr>
+  {% empty %}<tr><td colspan="3" class="vacio">Aún no hay categorías.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

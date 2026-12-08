@@ -1,19 +1,55 @@
 import json
+from functools import wraps
 from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
+from django.db.models.deletion import ProtectedError
 from django.db.models.functions import TruncDate
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from .forms import CategoriaForm, ProductoForm
 from .boleta import calcular_totales, texto_boleta
 from .impresion import ErrorImpresora, imprimir
 from .models import Categoria, Config, DetalleVenta, Producto, Venta
+
+
+def admin_requerido(vista):
+    """Solo personal administrador (is_staff); el resto recibe 403."""
+    @login_required
+    @wraps(vista)
+    def envoltura(request, *args, **kwargs):
+        if not request.user.is_staff:
+            raise PermissionDenied
+        return vista(request, *args, **kwargs)
+    return envoltura
+
+
+def _volver(request, defecto):
+    destino = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(destino, allowed_hosts={request.get_host()}):
+        return redirect(defecto)
+    return redirect(destino)
+
+
+def _modal(request, form, titulo, action, mensaje_ok):
+    """Formulario dentro de una ventana modal: JSON {ok} al guardar, HTML (422) si hay errores."""
+    if request.method == "POST":
+        if form.is_valid():
+            obj = form.save()
+            messages.success(request, mensaje_ok.format(obj=obj))
+            return JsonResponse({"ok": True})
+        status = 422
+    else:
+        status = 200
+    return render(request, "caja/_modal_form.html", {"form": form, "titulo": titulo, "action": action}, status=status)
 
 
 @login_required
@@ -62,9 +98,9 @@ def crear_venta(request):
     if not pedido or any(c < 1 for _, _, c in pedido):
         return JsonResponse({"error": "El pedido está vacío"}, status=400)
 
-    productos = Producto.objects.in_bulk([i for i, _, _ in pedido])
+    productos = Producto.objects.filter(activo=True).in_bulk([i for i, _, _ in pedido])
     if len(productos) != len({i for i, _, _ in pedido}):
-        return JsonResponse({"error": "Hay un producto que ya no existe"}, status=400)
+        return JsonResponse({"error": "Hay un producto que ya no existe o está desactivado. Actualiza la pantalla."}, status=400)
 
     config = Config.actual()
     with transaction.atomic():
@@ -119,3 +155,81 @@ def historial(request):
     return render(request, "caja/ventas.html", {
         "ventas": lista, "dia": dia, "n": resumen["n"] or 0, "total": resumen["total"] or 0,
     })
+
+
+# ------------------------------ PRODUCTOS ------------------------------
+@admin_requerido
+def productos(request):
+    q = request.GET.get("q", "").strip()
+    cat = request.GET.get("categoria", "")
+    estado = request.GET.get("estado", "activos")
+    lista = Producto.objects.select_related("categoria")
+    if q:
+        lista = lista.filter(Q(nombre__icontains=q) | Q(codigo__icontains=q))
+    if cat == "sin":
+        lista = lista.filter(categoria__isnull=True)
+    elif cat.isdigit():
+        lista = lista.filter(categoria_id=int(cat))
+    if estado == "activos":
+        lista = lista.filter(activo=True)
+    elif estado == "inactivos":
+        lista = lista.filter(activo=False)
+    return render(request, "caja/productos.html", {
+        "productos": lista, "categorias": Categoria.objects.all(), "q": q, "cat": cat, "estado": estado,
+    })
+
+
+@admin_requerido
+def producto_form(request, pk=None):
+    obj = get_object_or_404(Producto, pk=pk) if pk else None
+    form = ProductoForm(request.POST or None, instance=obj)
+    return _modal(request, form, "Editar producto" if obj else "Nuevo producto",
+                  request.path, "Producto guardado: {obj.nombre}")
+
+
+@admin_requerido
+@require_POST
+def producto_estado(request, pk):
+    p = get_object_or_404(Producto, pk=pk)
+    p.activo = not p.activo
+    p.save(update_fields=["activo"])
+    messages.success(request, f"«{p.nombre}» {'activado' if p.activo else 'desactivado'}.")
+    return _volver(request, "productos")
+
+
+@admin_requerido
+@require_POST
+def producto_eliminar(request, pk):
+    p = get_object_or_404(Producto, pk=pk)
+    try:
+        p.delete()
+        messages.success(request, f"«{p.nombre}» eliminado. Las ventas anteriores no cambian.")
+    except ProtectedError:
+        messages.error(request, f"«{p.nombre}» se usa en un menú; quítalo del menú o desactívalo.")
+    return _volver(request, "productos")
+
+
+# ------------------------------ CATEGORÍAS ------------------------------
+@admin_requerido
+def categorias(request):
+    return render(request, "caja/categorias.html", {"categorias": Categoria.objects.annotate(n=Count("productos"))})
+
+
+@admin_requerido
+def categoria_form(request, pk=None):
+    obj = get_object_or_404(Categoria, pk=pk) if pk else None
+    form = CategoriaForm(request.POST or None, instance=obj)
+    return _modal(request, form, "Editar categoría" if obj else "Nueva categoría",
+                  request.path, "Categoría guardada: {obj.nombre}")
+
+
+@admin_requerido
+@require_POST
+def categoria_eliminar(request, pk):
+    c = get_object_or_404(Categoria, pk=pk)
+    if c.productos.exists():
+        messages.error(request, f"No se puede eliminar «{c.nombre}»: tiene productos. Muévelos a otra categoría primero.")
+    else:
+        c.delete()
+        messages.success(request, f"Categoría «{c.nombre}» eliminada.")
+    return _volver(request, "categorias")
