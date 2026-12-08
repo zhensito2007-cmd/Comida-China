@@ -48,6 +48,7 @@ class Producto(models.Model):
     codigo = models.CharField(max_length=20, unique=True)
     nombre = models.CharField(max_length=100)
     precio = models.PositiveIntegerField()
+    descripcion = models.TextField("Descripción", blank=True)
     categoria = models.ForeignKey(Categoria, null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name="productos")
     var_nombre = models.CharField("Variante (ej. solo porción)", max_length=60, blank=True)

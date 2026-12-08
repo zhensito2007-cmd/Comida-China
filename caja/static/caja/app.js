@@ -26,3 +26,24 @@ document.addEventListener("submit", e => {
   confirmar(f.dataset.confirm, () => { f.removeAttribute("data-confirm"); f.submit(); },
             {titulo: f.dataset.titulo || "¿Confirmar?", boton: f.dataset.boton || "Confirmar"});
 });
+
+// Formularios en ventana modal: <button data-modal="/url/"> carga el formulario; al guardar recarga la página
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-modal]");
+  if (!b) return;
+  e.preventDefault();
+  const d = document.getElementById("modal-form");
+  const r = await fetch(b.dataset.modal, {headers: {"X-Requested-With": "fetch"}});
+  if (!r.ok) { alert("No se pudo abrir el formulario."); return; }
+  d.innerHTML = await r.text();
+  d.showModal();
+  d.querySelector("input:not([type=hidden]):not([type=checkbox]),textarea")?.focus();
+});
+document.addEventListener("submit", async e => {
+  const f = e.target;
+  if (!f.closest("#modal-form")) return;
+  e.preventDefault();
+  const r = await fetch(f.action, {method: "POST", body: new FormData(f), headers: {"X-Requested-With": "fetch"}});
+  if ((r.headers.get("content-type") || "").includes("json")) location.reload();
+  else f.closest("dialog").innerHTML = await r.text();   // vuelve a mostrar el formulario con sus errores
+});

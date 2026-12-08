@@ -123,6 +123,117 @@ class PanelTests(TestCase):
         self.assertContains(self.client.get("/"), "Administración avanzada")
 
 
+class ProductosCategoriasTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("mozo", password="x")
+        User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+        self.menu = Categoria.objects.create(nombre="Menú")
+        self.arroz = Producto.objects.create(codigo="001", nombre="Arroz chaufa", precio=4500, categoria=self.menu)
+
+    def guardar(self, **extra):
+        datos = {"nombre": "Wantán frito", "precio": "2000", "categoria": "", "codigo": "", "activo": "on"}
+        datos.update(extra)
+        return self.client.post("/productos/nuevo/", datos)
+
+    # --- acceso
+    def test_solo_administrador(self):
+        self.client.login(username="mozo", password="x")
+        for url in ("/productos/", "/categorias/", "/productos/nuevo/", "/categorias/nueva/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.assertEqual(self.client.post(f"/productos/{self.arroz.pk}/eliminar/").status_code, 403)
+        self.assertNotContains(self.client.get("/venta/"), "href=\"/productos/\"")
+        self.client.logout()
+        self.assertEqual(self.client.get("/productos/").status_code, 302)
+
+    # --- crear / editar
+    def test_crear_producto_con_codigo_automatico(self):
+        r = self.guardar(descripcion="  Crujiente ")
+        self.assertEqual(r.json(), {"ok": True})
+        p = Producto.objects.get(nombre="Wantán frito")
+        self.assertEqual((p.codigo, p.precio, p.descripcion), ("002", 2000, "Crujiente"))
+
+    def test_validaciones_del_servidor(self):
+        for malo in ({"precio": "0"}, {"precio": "-5"}, {"precio": "abc"}, {"precio": "99999999"},
+                     {"nombre": "   "}, {"codigo": "001"},
+                     {"var_nombre": "porción"}, {"var_precio": "1000"}):
+            self.assertEqual(self.guardar(**malo).status_code, 422, malo)
+        self.assertEqual(Producto.objects.count(), 1)
+
+    def test_editar_producto_y_precio_no_cambia_ventas_viejas(self):
+        self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.arroz.id, "cantidad": 2}]}),
+                         content_type="application/json")
+        r = self.client.post(f"/productos/{self.arroz.pk}/editar/",
+                             {"nombre": "Arroz chaufa especial", "precio": "5000", "categoria": self.menu.pk,
+                              "codigo": "001", "activo": "on"})
+        self.assertEqual(r.json(), {"ok": True})
+        d = Venta.objects.get().detalles.get()
+        self.assertEqual((d.nombre, d.precio, Venta.objects.get().total), ("Arroz chaufa", 4500, 9000))
+        self.assertEqual(Producto.objects.get(pk=self.arroz.pk).precio, 5000)
+
+    # --- búsqueda y filtros
+    def test_busqueda_y_filtros(self):
+        Producto.objects.create(codigo="002", nombre="Té", precio=1000)
+        Producto.objects.create(codigo="003", nombre="Wantán", precio=2000, categoria=self.menu, activo=False)
+        nombres = lambda qs: sorted(p.nombre for p in self.client.get("/productos/" + qs).context["productos"])
+        self.assertEqual(nombres(""), ["Arroz chaufa", "Té"])                      # solo activos por defecto
+        self.assertEqual(nombres("?q=arroz"), ["Arroz chaufa"])
+        self.assertEqual(nombres("?q=002"), ["Té"])
+        self.assertEqual(nombres(f"?categoria={self.menu.pk}&estado=todos"), ["Arroz chaufa", "Wantán"])
+        self.assertEqual(nombres("?categoria=sin"), ["Té"])
+        self.assertEqual(nombres("?estado=inactivos"), ["Wantán"])
+
+    # --- desactivar / eliminar
+    def test_producto_desactivado_no_se_vende(self):
+        self.client.post(f"/productos/{self.arroz.pk}/estado/")
+        self.arroz.refresh_from_db()
+        self.assertFalse(self.arroz.activo)
+        self.assertEqual(len(self.client.get("/venta/").context["productos"]), 0)
+        r = self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.arroz.id, "cantidad": 1}]}),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Venta.objects.count(), 0)
+        self.client.post(f"/productos/{self.arroz.pk}/estado/")           # se puede volver a activar
+        self.arroz.refresh_from_db()
+        self.assertTrue(self.arroz.activo)
+
+    def test_eliminar_producto_conserva_ventas(self):
+        self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.arroz.id, "cantidad": 1}]}),
+                         content_type="application/json")
+        self.client.post(f"/productos/{self.arroz.pk}/eliminar/")
+        self.assertFalse(Producto.objects.exists())
+        self.assertEqual(Venta.objects.get().detalles.get().nombre, "Arroz chaufa")
+
+    def test_next_externo_se_ignora(self):
+        r = self.client.post(f"/productos/{self.arroz.pk}/estado/", {"next": "https://malo.example/"})
+        self.assertEqual(r["Location"], "/productos/")
+
+    # --- categorías
+    def test_categorias_crud(self):
+        self.assertEqual(self.client.post("/categorias/nueva/", {"nombre": " Bebidas "}).json(), {"ok": True})
+        self.assertTrue(Categoria.objects.filter(nombre="Bebidas").exists())
+        self.assertEqual(self.client.post("/categorias/nueva/", {"nombre": "bebidas"}).status_code, 422)  # repetida
+        c = Categoria.objects.get(nombre="Bebidas")
+        self.assertEqual(self.client.post(f"/categorias/{c.pk}/editar/", {"nombre": "Bebidas frías"}).json(), {"ok": True})
+        c.refresh_from_db()
+        self.assertEqual(c.nombre, "Bebidas frías")
+
+    def test_categoria_con_productos_no_se_elimina(self):
+        self.client.post(f"/categorias/{self.menu.pk}/eliminar/")
+        self.assertTrue(Categoria.objects.filter(pk=self.menu.pk).exists())
+        vacia = Categoria.objects.create(nombre="Vacía")
+        self.client.post(f"/categorias/{vacia.pk}/eliminar/")
+        self.assertFalse(Categoria.objects.filter(pk=vacia.pk).exists())
+
+    def test_categoria_se_refleja_en_pantalla_de_ventas(self):
+        self.assertEqual(self.client.get("/venta/").context["categorias"], ["Menú"])
+        self.client.post(f"/categorias/{self.menu.pk}/editar/", {"nombre": "Platos de fondo"})
+        self.assertEqual(self.client.get("/venta/").context["categorias"], ["Platos de fondo"])
+        p = Producto.objects.get(pk=self.arroz.pk)
+        self.client.post(f"/productos/{p.pk}/editar/", {"nombre": p.nombre, "precio": p.precio, "categoria": "", "codigo": p.codigo, "activo": "on"})
+        self.assertEqual(self.client.get("/venta/").context["categorias"], ["Otros"])
+
+
 class ImportarTests(TestCase):
     def test_importa_desde_pos_db(self):
         with tempfile.TemporaryDirectory() as d:

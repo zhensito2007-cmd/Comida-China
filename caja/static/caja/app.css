@@ -89,3 +89,21 @@ input[type=text],input[type=password],input[type=date],input[type=number],select
   .lateral,.barra-movil,.velo,.avisos,.noprint,.cabecera{display:none!important}
   .contenido{padding:0;max-width:none}
 }
+
+/* ---------- Listas, filtros y formularios en modal ---------- */
+.filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.filtros input[type=text]{flex:1;min-width:200px;width:auto}.filtros select{width:auto}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;font-weight:600}
+.badge.ok{background:var(--primary-soft);color:var(--primary-d)}.badge.off{background:#eceae5;color:var(--muted)}
+.fila-acciones{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.fila-acciones form{margin:0}
+.ayuda{color:var(--muted)}small.error{color:var(--danger-d);font-weight:500}
+.campo.con-error input,.campo.con-error select,.campo.con-error textarea{border-color:var(--danger)}
+.campo.check label{font-weight:500;display:flex;gap:8px;align-items:center}.campo.check input{width:auto}
+.modal-ancho{width:min(540px,calc(100vw - 24px));max-height:92vh;overflow:auto}
+
+/* Tablas de administración en celular: cada fila se apila como una tarjeta */
+@media (max-width:700px){
+  .tabla.apilable thead{display:none}
+  .tabla.apilable tr{display:block;padding:10px 4px;border-bottom:1px solid #efece7}
+  .tabla.apilable td{display:block;border:0;padding:3px 12px;text-align:left}
+  .tabla.apilable td.der{text-align:left}.tabla.apilable .fila-acciones{justify-content:flex-start;margin-top:6px}
+}

@@ -1,0 +1,20 @@
+<form method="post" action="{{ action }}">{% csrf_token %}
+  <div class="cuerpo">
+    <h3>{{ titulo }}</h3>
+    {% if form.non_field_errors %}<div class="alerta">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+    {% for c in form %}
+      {% if c.field.widget.input_type == "checkbox" %}
+      <div class="campo check"><label>{{ c }} {{ c.label }}</label></div>
+      {% else %}
+      <div class="campo{% if c.errors %} con-error{% endif %}">
+        <label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}
+        {% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% elif c.help_text %}<small class="ayuda">{{ c.help_text }}</small>{% endif %}
+      </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <div class="acciones">
+    <button type="button" class="btn btn-secundario" onclick="this.closest('dialog').close()">Cancelar</button>
+    <button class="btn btn-primario">Guardar</button>
+  </div>
+</form>
