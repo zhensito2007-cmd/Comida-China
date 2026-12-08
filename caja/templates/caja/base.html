@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Comida China{% endblock %}</title>
+<style>
+  :root { --rojo:#b3261e; --gris:#f3f1ee; --borde:#d8d4cf; --txt:#222; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Arial,sans-serif; background:var(--gris); color:var(--txt); }
+  header.nav { background:var(--rojo); color:#fff; display:flex; gap:16px; align-items:center; padding:10px 16px; }
+  header.nav a { color:#fff; text-decoration:none; font-weight:600; }
+  header.nav .sp { flex:1; }
+  main { padding:16px; max-width:1200px; margin:0 auto; }
+  button, .btn { background:var(--rojo); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:1rem;
+                 cursor:pointer; text-decoration:none; display:inline-block; }
+  button.sec, .btn.sec { background:#fff; color:var(--txt); border:1px solid var(--borde); }
+  .msg { padding:10px 14px; border-radius:8px; margin-bottom:12px; background:#e6f4ea; }
+  .msg.error { background:#fde7e9; }
+  input[type=text],input[type=password],input[type=date] { padding:10px; border:1px solid var(--borde); border-radius:8px; font-size:1rem; }
+  @media print { header.nav, .noprint { display:none !important; } body { background:#fff; } main { padding:0; } }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+{% if user.is_authenticated %}
+<header class="nav">
+  <a href="{% url 'venta' %}">Nueva venta</a>
+  <a href="{% url 'ventas' %}">Ventas del día</a>
+  <a href="/admin/">Productos y configuración</a>
+  <span class="sp"></span>
+  <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
+    <button class="sec" style="padding:6px 12px">Salir ({{ user.username }})</button></form>
+</header>
+{% endif %}
+<main>
+{% for m in messages %}<div class="msg {{ m.tags }}">{{ m }}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

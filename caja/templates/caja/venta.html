@@ -1,0 +1,120 @@
+{% extends "caja/base.html" %}
+{% block title %}Nueva venta{% endblock %}
+{% block head %}
+<style>
+  .pos { display:grid; grid-template-columns:1fr 340px; gap:16px; }
+  @media (max-width:800px) { .pos { grid-template-columns:1fr; } }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .tabs button.on { background:var(--rojo); color:#fff; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
+  .prod { background:#fff; border:1px solid var(--borde); border-radius:10px; padding:12px; text-align:left;
+          color:var(--txt); display:flex; flex-direction:column; gap:6px; min-height:84px; }
+  .prod b { font-size:1.05rem; } .prod span { color:var(--rojo); font-weight:700; }
+  .prod small { color:#666; }
+  .carro { background:#fff; border:1px solid var(--borde); border-radius:10px; padding:14px; position:sticky; top:12px; align-self:start; }
+  .fila { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:8px 0; border-bottom:1px solid #eee; }
+  .fila .ctl { display:flex; gap:6px; align-items:center; }
+  .fila .ctl button { padding:2px 10px; }
+  .total { font-size:1.6rem; font-weight:800; display:flex; justify-content:space-between; margin:12px 0; }
+</style>
+{% endblock %}
+{% block content %}
+{{ productos|json_script:"datos-productos" }}
+<div class="pos">
+  <section>
+    <div class="tabs" id="tabs"></div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <aside class="carro">
+    <h3 style="margin-top:0">Pedido</h3>
+    <div id="lineas"><em>Toca un producto para agregarlo.</em></div>
+    <div class="total"><span>Total</span><span id="total">$0</span></div>
+    <input type="text" id="nota" placeholder="Nota (mesa, nombre, para llevar)" style="width:100%;margin-bottom:10px">
+    <div style="display:flex;gap:8px">
+      <button id="cobrar" style="flex:1">Cobrar e imprimir boleta</button>
+      <button class="sec" id="vaciar">Vaciar</button>
+    </div>
+    <div id="error" class="msg error" style="display:none;margin-top:10px"></div>
+  </aside>
+</div>
+{% csrf_token %}
+<script>
+const productos = JSON.parse(document.getElementById("datos-productos").textContent);
+const fmt = n => "$" + n.toLocaleString("es-CL");
+let categoria = null, carro = [];   // carro: {id, variante, cantidad}
+
+const porId = Object.fromEntries(productos.map(p => [p.id, p]));
+const precioDe = l => (l.variante ? porId[l.id].var_precio : porId[l.id].precio);
+const nombreDe = l => porId[l.id].nombre + (l.variante ? " (" + porId[l.id].var_nombre + ")" : "");
+
+function agregar(id, variante) {
+  const l = carro.find(x => x.id === id && x.variante === variante);
+  l ? l.cantidad++ : carro.push({id, variante, cantidad: 1});
+  dibujar();
+}
+function dibujarProductos() {
+  const cats = [...new Set(productos.map(p => p.categoria))];
+  const tabs = document.getElementById("tabs");
+  tabs.innerHTML = "";
+  [["Todas", null], ...cats.map(c => [c, c])].forEach(([txt, val]) => {
+    const b = document.createElement("button");
+    b.className = "sec" + (categoria === val ? " on" : ""); b.textContent = txt;
+    b.onclick = () => { categoria = val; dibujarProductos(); };
+    tabs.appendChild(b);
+  });
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  productos.filter(p => !categoria || p.categoria === categoria).forEach(p => {
+    const b = document.createElement("button");
+    b.className = "prod";
+    b.innerHTML = `<b></b><span>${fmt(p.precio)}</span>`;
+    b.querySelector("b").textContent = p.nombre;
+    b.onclick = () => agregar(p.id, false);
+    grid.appendChild(b);
+    if (p.var_nombre && p.var_precio !== null) {
+      const v = document.createElement("button");
+      v.className = "prod";
+      v.innerHTML = `<b></b><small></small><span>${fmt(p.var_precio)}</span>`;
+      v.querySelector("b").textContent = p.nombre;
+      v.querySelector("small").textContent = p.var_nombre;
+      v.onclick = () => agregar(p.id, true);
+      grid.appendChild(v);
+    }
+  });
+}
+function dibujar() {
+  const cont = document.getElementById("lineas");
+  cont.innerHTML = carro.length ? "" : "<em>Toca un producto para agregarlo.</em>";
+  let total = 0;
+  carro.forEach((l, i) => {
+    total += precioDe(l) * l.cantidad;
+    const f = document.createElement("div"); f.className = "fila";
+    const n = document.createElement("div"); n.textContent = nombreDe(l);
+    const s = document.createElement("div"); s.textContent = fmt(precioDe(l) * l.cantidad);
+    const c = document.createElement("div"); c.className = "ctl";
+    const menos = document.createElement("button"); menos.className = "sec"; menos.textContent = "−";
+    const mas = document.createElement("button"); mas.className = "sec"; mas.textContent = "+";
+    const q = document.createElement("span"); q.textContent = l.cantidad;
+    menos.onclick = () => { l.cantidad--; if (l.cantidad < 1) carro.splice(i, 1); dibujar(); };
+    mas.onclick = () => { l.cantidad++; dibujar(); };
+    c.append(menos, q, mas);
+    f.append(n, s, c);
+    cont.appendChild(f);
+  });
+  document.getElementById("total").textContent = fmt(total);
+}
+document.getElementById("vaciar").onclick = () => { carro = []; dibujar(); };
+document.getElementById("cobrar").onclick = async () => {
+  const err = document.getElementById("error"); err.style.display = "none";
+  if (!carro.length) { err.textContent = "El pedido está vacío."; err.style.display = "block"; return; }
+  const r = await fetch("{% url 'crear_venta' %}", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value},
+    body: JSON.stringify({items: carro, nota: document.getElementById("nota").value}),
+  });
+  const d = await r.json();
+  if (r.ok) { location.href = d.url; } else { err.textContent = d.error || "Error"; err.style.display = "block"; }
+};
+dibujarProductos(); dibujar();
+</script>
+{% endblock %}

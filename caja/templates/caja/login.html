@@ -1,0 +1,10 @@
+{% extends "caja/base.html" %}
+{% block content %}
+<form method="post" style="max-width:320px;margin:60px auto;display:grid;gap:12px">
+  <h2>Comida China</h2>{% csrf_token %}
+  {% if form.errors %}<div class="msg error">Usuario o contraseña incorrectos.</div>{% endif %}
+  <input type="text" name="username" placeholder="Usuario" autofocus>
+  <input type="password" name="password" placeholder="Contraseña">
+  <button>Entrar</button>
+</form>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "caja/base.html" %}
+{% block title %}Boleta #{{ venta.pk }}{% endblock %}
+{% block head %}
+<style>
+  .papel { background:#fff; border:1px solid var(--borde); padding:14px; margin:0 auto; font-family:"Courier New",monospace;
+           font-size:13px; line-height:1.25; white-space:pre; overflow-x:auto; }
+  .papel.p58 { width:calc(32ch + 28px); } .papel.p80 { width:calc(48ch + 28px); }
+  .acciones { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:14px 0; }
+  @page { margin:0; }
+  @media print {
+    .papel { border:0; padding:2mm; margin:0; font-size:11pt; width:auto; }
+    .papel.p58 { width:58mm; } .papel.p80 { width:80mm; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="acciones noprint">
+  <button onclick="window.print()">Imprimir (navegador)</button>
+  {% if usb %}
+  <form method="post" action="{% url 'imprimir_usb' venta.pk %}" style="margin:0">{% csrf_token %}
+    <button class="sec">Imprimir en impresora USB</button></form>
+  {% endif %}
+  <a class="btn sec" href="{% url 'venta' %}">Nueva venta</a>
+</div>
+<div class="papel p{{ papel }}">{{ texto }}</div>
+{% if auto %}<script>window.addEventListener("load", () => setTimeout(() => window.print(), 300));</script>{% endif %}
+{% endblock %}
