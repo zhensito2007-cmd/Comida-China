@@ -777,3 +777,97 @@ class ImportarTests(TestCase):
         it = m.items.get()                                   # el componente inexistente se omite
         self.assertEqual((it.producto_id, it.variante, it.cantidad), (p.id, True, 2))
         self.assertEqual(Config.actual().nombre_negocio, "Dragón Rojo")
+
+
+class SeguridadYNavegacionTests(TestCase):
+    """Etapa 6: todo exige sesión, los trabajadores no entran a lo administrativo, y no hay enlaces muertos."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True, first_name="Jefe")
+        cls.mozo = User.objects.create_user("mozo", password="x", first_name="Mozo")
+        cat = Categoria.objects.create(nombre="Platos")
+        cls.prod = Producto.objects.create(codigo="A1", nombre="Arroz", precio=3000, categoria=cat)
+        cls.venta = Venta.objects.create(neto=2521, iva=479, total=3000, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=cls.venta, nombre="Arroz", precio=3000, cantidad=1)
+        cls.menu = Menu.objects.create(nombre="Combo")
+        cls.cierre = Cierre.objects.create(usuario=cls.jefe, desde=timezone.now(), hasta=timezone.now(), n_ventas=0,
+                                           total=0, descuentos=0, por_metodo={}, fondo_inicial=0,
+                                           efectivo_esperado=0, efectivo_contado=0)
+
+    def rutas(self):
+        return [
+            "/", "/panel/", "/venta/", "/historial/", f"/boleta/{self.venta.pk}/",
+            "/productos/", "/productos/nuevo/", f"/productos/{self.prod.pk}/editar/",
+            "/categorias/", "/categorias/nueva/", "/menus/", "/menus/nuevo/", f"/menus/{self.menu.pk}/editar/",
+            "/usuarios/", "/usuarios/nuevo/", f"/usuarios/{self.mozo.pk}/editar/",
+            "/estadisticas/", "/cierre/", f"/cierre/{self.cierre.pk}/", "/configuracion/",
+        ]
+
+    def test_sin_sesion_todo_redirige_al_login(self):
+        for ruta in self.rutas():
+            r = self.client.get(ruta)
+            self.assertEqual(r.status_code, 302, ruta)
+            self.assertTrue(r["Location"].startswith("/login/"), ruta)
+
+    def test_post_sin_sesion_no_hace_nada(self):
+        for ruta in ("/venta/crear/", f"/productos/{self.prod.pk}/eliminar/", f"/usuarios/{self.mozo.pk}/estado/", "/cierre/cerrar/"):
+            self.assertEqual(self.client.post(ruta, {}).status_code, 302, ruta)
+        self.assertTrue(Producto.objects.filter(pk=self.prod.pk).exists())
+        self.assertEqual(Cierre.objects.count(), 1)
+
+    def test_trabajador_solo_entra_a_venta_e_historial(self):
+        self.client.login(username="mozo", password="x")
+        libres = {"/", "/venta/", "/historial/", f"/boleta/{self.venta.pk}/"}
+        for ruta in self.rutas():
+            esperado = (200, 302) if ruta in libres else (403,)
+            self.assertIn(self.client.get(ruta).status_code, esperado, ruta)
+        self.assertEqual(self.client.post(f"/productos/{self.prod.pk}/eliminar/").status_code, 403)
+        self.assertEqual(self.client.post("/cierre/cerrar/").status_code, 403)
+        self.assertEqual(self.client.get("/admin/").status_code, 302)
+
+    def test_administrador_abre_todas_las_secciones(self):
+        self.client.login(username="jefe", password="x")
+        for ruta in self.rutas():
+            if ruta == "/":
+                self.assertEqual(self.client.get(ruta).status_code, 302)
+            else:
+                self.assertEqual(self.client.get(ruta).status_code, 200, ruta)
+
+    def test_no_hay_enlaces_muertos_en_el_menu(self):
+        self.client.login(username="jefe", password="x")
+        import re
+        for ruta in ("/panel/", "/venta/", "/historial/"):
+            html = self.client.get(ruta).content.decode()
+            for href in set(re.findall(r'<a [^>]*href="(/[^"#?]*)"', html)):
+                if href.startswith(("/logout", "/admin")):
+                    continue
+                self.assertIn(self.client.get(href).status_code, (200, 302), f"{ruta} -> {href}")
+
+    def test_csrf_se_exige(self):
+        from django.test import Client
+        c = Client(enforce_csrf_checks=True)
+        c.login(username="jefe", password="x")
+        self.assertEqual(c.post("/cierre/cerrar/", {}).status_code, 403)
+        self.assertEqual(c.post(f"/productos/{self.prod.pk}/eliminar/").status_code, 403)
+
+    def test_paginas_de_error_propias(self):
+        self.client.login(username="mozo", password="x")
+        r = self.client.get("/panel/")
+        self.assertContains(r, "solo para administradores", status_code=403)
+        r = self.client.get("/no-existe/")
+        self.assertContains(r, "Página no encontrada", status_code=404)
+        self.assertEqual(self.client.get("/boleta/99999/").status_code, 404)
+
+    def test_texto_de_usuario_se_escapa(self):
+        self.client.login(username="jefe", password="x")
+        Producto.objects.create(codigo="X9", nombre="<script>alert(1)</script>", precio=100, categoria=self.prod.categoria)
+        for ruta in ("/venta/", "/productos/"):
+            self.assertNotContains(self.client.get(ruta), "<script>alert(1)</script>")
+
+    def test_precio_del_navegador_se_ignora(self):
+        self.client.login(username="mozo", password="x")
+        r = self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
+                                                          "metodo_pago": "efectivo"}), content_type="application/json")
+        v = Venta.objects.order_by("-pk").first()
+        self.assertEqual(v.total, 3000, r.content)
