@@ -1,0 +1,74 @@
+{% extends "caja/base.html" %}
+{% block title %}{% if menu %}Editar menú{% else %}Nuevo menú{% endif %}{% endblock %}
+{% block content %}
+<div class="cabecera"><div><h1>{% if menu %}Editar menú{% else %}Nuevo menú{% endif %}</h1>
+  <p>Elige los productos que incluye y la cantidad de cada uno.</p></div></div>
+{{ opciones|json_script:"datos-opciones" }}{{ filas|json_script:"datos-filas" }}
+<form method="post" class="editor-menu">{% csrf_token %}
+  <section class="tarjeta">
+    <h2>Datos del menú</h2>
+    {% if form.non_field_errors %}<div class="alerta">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+    {% for c in form %}{% if c.field.widget.input_type == "checkbox" %}
+      <div class="campo check"><label>{{ c }} {{ c.label }}</label></div>
+    {% else %}
+      <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}
+        {% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% elif c.help_text %}<small class="ayuda">{{ c.help_text }}</small>{% endif %}</div>
+    {% endif %}{% endfor %}
+  </section>
+  <section class="tarjeta">
+    <h2>Productos incluidos</h2>
+    {% for e in errores %}<div class="alerta">{{ e }}</div>{% endfor %}
+    <div id="filas"></div>
+    <button type="button" class="btn btn-secundario" id="agregar-fila"><svg class="ic"><use href="#i-mas"/></svg>Agregar producto</button>
+    <div class="resumen">
+      <div><span>Suma de los productos</span><b id="r-normal">—</b></div>
+      <div><span>Precio del menú</span><b id="r-final" class="grande">—</b></div>
+      <div><span>Ahorro del cliente</span><b id="r-ahorro">—</b></div>
+      <div id="r-aviso" class="aviso-menu" style="display:none"></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">
+      <a class="btn btn-secundario" href="{% url 'menus' %}">Cancelar</a>
+      <button class="btn btn-primario">Guardar menú</button>
+    </div>
+  </section>
+</form>
+<script>
+const opciones = JSON.parse(document.getElementById("datos-opciones").textContent);
+const porValor = Object.fromEntries(opciones.map(o => [o.v, o]));
+const fmt = n => "$" + n.toLocaleString("es-CL");
+const cont = document.getElementById("filas");
+
+function nuevaFila(v = "", cant = 1) {
+  const f = document.createElement("div"); f.className = "comp-fila";
+  const sel = document.createElement("select"); sel.name = "comp_producto";
+  sel.innerHTML = '<option value="">Elige un producto…</option>';
+  opciones.forEach(o => { const op = document.createElement("option"); op.value = o.v; op.textContent = o.nombre + " — " + fmt(o.precio); sel.appendChild(op); });
+  sel.value = v;
+  const q = document.createElement("input"); q.type = "number"; q.name = "comp_cantidad"; q.min = 1; q.max = 99; q.value = cant;
+  const pr = document.createElement("span"); pr.className = "precio";
+  const x = document.createElement("button"); x.type = "button"; x.className = "btn btn-peligro btn-chico"; x.textContent = "Quitar"; x.onclick = () => { f.remove(); calcular(); };
+  [sel, q].forEach(e => e.addEventListener("input", calcular));
+  f.append(sel, q, pr, x); cont.appendChild(f);
+}
+function calcular() {
+  let normal = 0, hay = false;
+  cont.querySelectorAll(".comp-fila").forEach(f => {
+    const o = porValor[f.querySelector("select").value], c = parseInt(f.querySelector("input").value) || 0;
+    f.querySelector(".precio").textContent = o ? fmt(o.precio * c) : "";
+    if (o && c > 0) { normal += o.precio * c; hay = true; }
+  });
+  const esp = parseInt(document.getElementById("id_precio_especial").value) || 0;
+  const final = esp || (hay ? normal : 0), aviso = document.getElementById("r-aviso");
+  document.getElementById("r-normal").textContent = hay ? fmt(normal) : "—";
+  document.getElementById("r-final").textContent = hay ? fmt(final) : "—";
+  document.getElementById("r-ahorro").textContent = hay && esp && normal > esp ? fmt(normal - esp) : "—";
+  aviso.style.display = hay && esp > normal ? "block" : "none";
+  aviso.textContent = "El precio especial no puede ser mayor que la suma de los productos.";
+}
+JSON.parse(document.getElementById("datos-filas").textContent).forEach(f => nuevaFila(f.v, f.cantidad));
+if (!cont.children.length) nuevaFila();
+document.getElementById("agregar-fila").onclick = () => nuevaFila();
+document.getElementById("id_precio_especial").addEventListener("input", calcular);
+calcular();
+</script>
+{% endblock %}

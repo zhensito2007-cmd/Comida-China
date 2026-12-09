@@ -16,6 +16,7 @@
   <symbol id="i-salir" viewBox="0 0 24 24"><path d="M9 21H5V3h4"/><path d="M16 8l4 4-4 4M20 12H9"/></symbol>
   <symbol id="i-productos" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
   <symbol id="i-categorias" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/></symbol>
+  <symbol id="i-menus" viewBox="0 0 24 24"><path d="M4 3h16v18H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
   <symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-imprimir" viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v7H7z"/></symbol>
@@ -35,6 +36,7 @@
     {% if user.is_staff %}
     <a href="{% url 'productos' %}" class="{% if n == 'productos' %}on{% endif %}"><svg class="ic"><use href="#i-productos"/></svg>Productos</a>
     <a href="{% url 'categorias' %}" class="{% if n == 'categorias' %}on{% endif %}"><svg class="ic"><use href="#i-categorias"/></svg>Categorías</a>
+    <a href="{% url 'menus' %}" class="{% if n == 'menus' or n == 'menu_nuevo' or n == 'menu_editar' %}on{% endif %}"><svg class="ic"><use href="#i-menus"/></svg>Menús y combos</a>
     {% endif %}
     <a href="{% url 'historial' %}" class="{% if n == 'historial' or n == 'boleta' %}on{% endif %}"><svg class="ic"><use href="#i-boletas"/></svg>Boletas e historial</a>
   </nav>

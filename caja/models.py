@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils.functional import cached_property
 
 
 class Config(models.Model):
@@ -62,6 +63,10 @@ class Producto(models.Model):
         return f"{self.codigo} - {self.nombre}"
 
 
+METODOS_PAGO = [("efectivo", "Efectivo"), ("debito", "Tarjeta de débito"),
+                ("credito", "Tarjeta de crédito"), ("transferencia", "Transferencia")]
+
+
 class Venta(models.Model):
     """Un pedido = una boleta."""
     fecha = models.DateTimeField(auto_now_add=True)
@@ -69,12 +74,26 @@ class Venta(models.Model):
     iva = models.PositiveIntegerField(default=0)
     total = models.PositiveIntegerField(default=0)
     nota = models.CharField("Nota del pedido (mesa, nombre, para llevar...)", max_length=120, blank=True)
+    descuento = models.PositiveIntegerField(default=0)   # en pesos; el total ya viene con el descuento aplicado
+    metodo_pago = models.CharField(max_length=15, choices=METODOS_PAGO, blank=True)   # vacío = venta anterior sin registro
 
     class Meta:
         ordering = ["-id"]
 
     def __str__(self):
-        return f"Boleta #{self.pk}"
+        return f"Venta #{self.pk}"
+
+    @property
+    def subtotal_bruto(self):
+        return self.total + self.descuento
+
+    @property
+    def metodo_nombre(self):
+        return self.get_metodo_pago_display() or "Sin registrar"
+
+    @property
+    def resumen(self):
+        return ", ".join(f"{d.cantidad} × {d.nombre}" for d in self.detalles.all())
 
 
 class DetalleVenta(models.Model):
@@ -84,7 +103,82 @@ class DetalleVenta(models.Model):
     nombre = models.CharField(max_length=140)
     precio = models.PositiveIntegerField()
     cantidad = models.PositiveIntegerField()
+    # Si la línea es un menú: se guarda qué contenía al momento de la venta (no cambia si luego se edita el menú)
+    menu = models.ForeignKey("Menu", null=True, blank=True, on_delete=models.SET_NULL, related_name="ventas")
+    contenido = models.JSONField(default=list, blank=True)   # [{"nombre": "Arroz chaufa", "cantidad": 2}]
 
     @property
     def subtotal(self):
         return self.precio * self.cantidad
+
+    def contenido_lineas(self):
+        """['Arroz chaufa', '2 x Bebida'] con las cantidades ya multiplicadas por los menús vendidos."""
+        res = []
+        for c in self.contenido:
+            q = c["cantidad"] * self.cantidad
+            res.append(c["nombre"] if q == 1 else f"{q} x {c['nombre']}")
+        return res
+
+
+class Menu(models.Model):
+    """Combo armado con productos existentes. Su precio normal sale siempre de los precios actuales."""
+    nombre = models.CharField(max_length=100)
+    descripcion = models.TextField("Descripción", blank=True)
+    precio_especial = models.PositiveIntegerField("Precio especial (opcional)", null=True, blank=True)
+    activo = models.BooleanField(default=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["nombre"]
+        verbose_name = "Menú"
+
+    def __str__(self):
+        return self.nombre
+
+    @cached_property
+    def analisis(self):
+        """Cálculo con los precios de hoy. Si algún precio no es válido, no se entrega un total (None)."""
+        lineas, bloqueos, avisos, normal, valido = [], [], [], 0, True
+        items = list(self.items.all())
+        if not items:
+            bloqueos.append("El menú no tiene productos.")
+        for it in items:
+            unit = it.precio_unitario
+            ok = unit is not None and unit >= 1
+            if not ok:
+                valido = False
+                bloqueos.append(f"«{it.nombre_completo}» no tiene un precio válido.")
+            else:
+                normal += unit * it.cantidad
+            if not it.producto.activo:
+                bloqueos.append(f"«{it.producto.nombre}» está desactivado.")
+            lineas.append({"item": it, "unitario": unit if ok else None, "subtotal": unit * it.cantidad if ok else None})
+        normal = normal if (valido and items) else None
+        final = self.precio_especial or normal
+        if normal is not None and self.precio_especial and self.precio_especial > normal:
+            avisos.append("El precio especial es mayor que la suma actual de los productos.")
+        ahorro = normal - self.precio_especial if normal and self.precio_especial and normal > self.precio_especial else 0
+        return {"lineas": lineas, "normal": normal, "final": final, "ahorro": ahorro,
+                "bloqueos": list(dict.fromkeys(bloqueos)), "avisos": avisos,
+                "vendible": self.activo and not bloqueos and final is not None}
+
+
+class MenuItem(models.Model):
+    menu = models.ForeignKey(Menu, on_delete=models.CASCADE, related_name="items")
+    producto = models.ForeignKey(Producto, on_delete=models.PROTECT, related_name="en_menus")
+    variante = models.BooleanField("Usar la variante del producto", default=False)
+    cantidad = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [models.UniqueConstraint(fields=["menu", "producto", "variante"], name="menu_item_unico")]
+
+    @property
+    def precio_unitario(self):
+        if self.variante:
+            return self.producto.var_precio if self.producto.var_nombre else None
+        return self.producto.precio
+
+    @property
+    def nombre_completo(self):
+        return f"{self.producto.nombre} ({self.producto.var_nombre})" if self.variante else self.producto.nombre
