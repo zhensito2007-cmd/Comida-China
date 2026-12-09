@@ -1,6 +1,11 @@
-from django import forms
+import re
 
-from .models import Categoria, Menu, Producto
+from django import forms
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+
+from .models import Categoria, Config, Menu, Producto
 
 PRECIO_MAX = 9_999_999
 
@@ -125,3 +130,132 @@ def parsear_componentes(valores, cantidades):
     if not lista and not errores:
         errores.append("Agrega al menos un producto al menú.")
     return lista, list(dict.fromkeys(errores))
+
+
+# ------------------------------ USUARIOS ------------------------------
+User = get_user_model()
+
+
+def motivo_bloqueo(usuario, actual, pierde_admin):
+    """Texto si no se puede quitar el acceso de administrador (o desactivar) a `usuario`; None si se puede."""
+    if not pierde_admin:
+        return None
+    if usuario.pk == actual.pk:
+        return "No puedes quitarte el acceso de administrador ni desactivar tu propia cuenta."
+    if usuario.is_staff and usuario.is_active and not User.objects.filter(
+            is_staff=True, is_active=True).exclude(pk=usuario.pk).exists():
+        return "Debe quedar al menos un administrador activo."
+    return None
+
+
+class UsuarioForm(forms.ModelForm):
+    ROLES = [("trabajador", "Trabajador: vende y consulta boletas"), ("administrador", "Administrador: acceso completo")]
+    rol = forms.ChoiceField(choices=ROLES)
+    password1 = forms.CharField(label="Contraseña", required=False,
+                                widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}))
+    password2 = forms.CharField(label="Repetir contraseña", required=False,
+                                widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}))
+
+    class Meta:
+        model = User
+        fields = ["username", "first_name", "is_active"]
+        labels = {"username": "Usuario", "first_name": "Nombre", "is_active": "Cuenta activa"}
+        help_texts = {"username": "Solo letras, números y @/./+/-/_"}
+
+    field_order = ["username", "first_name", "rol", "password1", "password2", "is_active"]
+
+    def __init__(self, *args, actual=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.actual = actual
+        self.fields["first_name"].required = True
+        if self.instance.pk:
+            self.fields["rol"].initial = "administrador" if self.instance.is_staff else "trabajador"
+            self.fields["password1"].help_text = "Déjala vacía para no cambiarla."
+        else:
+            self.fields["rol"].initial = "trabajador"
+
+    def clean_username(self):
+        u = self.cleaned_data["username"]
+        if User.objects.filter(username__iexact=u).exclude(pk=self.instance.pk).exists():
+            raise ValidationError("Ya existe un usuario con ese nombre.")
+        return u
+
+    def clean(self):
+        datos = super().clean()
+        p1, p2 = datos.get("password1", ""), datos.get("password2", "")
+        if not self.instance.pk and not p1:
+            self.add_error("password1", "Define una contraseña.")
+        elif p1 or p2:
+            if p1 != p2:
+                self.add_error("password2", "Las contraseñas no coinciden.")
+            else:
+                try:
+                    validate_password(p1, user=self.instance)
+                except ValidationError as e:
+                    self.add_error("password1", e)
+        if self.instance.pk:
+            rol, activo = datos.get("rol"), datos.get("is_active")
+            if self.instance.is_superuser and rol == "trabajador":
+                self.add_error("rol", "Esta cuenta es superusuario: debe seguir siendo administrador.")
+            pierde = self.instance.is_staff and (rol != "administrador" or not activo)
+            if self.actual is not None:
+                msg = motivo_bloqueo(self.instance, self.actual, pierde)
+                if msg:
+                    raise ValidationError(msg)
+        return datos
+
+    def save(self, commit=True):
+        u = super().save(commit=False)
+        u.is_staff = self.cleaned_data["rol"] == "administrador" or u.is_superuser
+        if self.cleaned_data.get("password1"):
+            u.set_password(self.cleaned_data["password1"])
+        if commit:
+            u.save()
+        return u
+
+
+# ------------------------------ CONFIGURACIÓN ------------------------------
+class ConfigForm(forms.ModelForm):
+    class Meta:
+        model = Config
+        fields = ["nombre_negocio", "nombre_jefe", "rut", "direccion", "telefono", "contacto", "mensaje_final",
+                  "iva_pct", "papel", "imp_vid", "imp_pid"]
+
+    def clean_iva_pct(self):
+        v = self.cleaned_data["iva_pct"]
+        if not 0 <= v <= 100:
+            raise ValidationError("El IVA debe estar entre 0 y 100.")
+        return v
+
+    def _hex(self, campo):
+        v = self.cleaned_data.get(campo, "").strip().lower().removeprefix("0x")
+        if v and not re.fullmatch(r"[0-9a-f]{1,4}", v):
+            raise ValidationError("Usa hasta 4 dígitos hexadecimales (0-9, a-f). Ej.: 04b8")
+        return v
+
+    def clean_imp_vid(self):
+        return self._hex("imp_vid")
+
+    def clean_imp_pid(self):
+        return self._hex("imp_pid")
+
+    def clean(self):
+        datos = super().clean()
+        if bool(datos.get("imp_vid")) != bool(datos.get("imp_pid")):
+            self.add_error("imp_pid", "Completa el Vendor ID y el Product ID, o deja ambos vacíos.")
+        return datos
+
+    def clean_nombre_negocio(self):
+        nombre = " ".join(self.cleaned_data["nombre_negocio"].split())
+        if not nombre:
+            raise ValidationError("El nombre del negocio es obligatorio.")
+        return nombre
+
+
+# ------------------------------ CIERRE DE CAJA ------------------------------
+class CierreForm(forms.Form):
+    fondo_inicial = forms.IntegerField(label="Fondo inicial en caja (efectivo)", required=False, min_value=0,
+                                       max_value=PRECIO_MAX, initial=0)
+    efectivo_contado = forms.IntegerField(label="Efectivo contado al cerrar (opcional)", required=False,
+                                          min_value=0, max_value=PRECIO_MAX * 10)
+    nota = forms.CharField(label="Nota del cierre (opcional)", required=False, max_length=200)

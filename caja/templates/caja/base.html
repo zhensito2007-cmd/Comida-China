@@ -17,6 +17,10 @@
   <symbol id="i-productos" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
   <symbol id="i-categorias" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/></symbol>
   <symbol id="i-menus" viewBox="0 0 24 24"><path d="M4 3h16v18H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-usuarios" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.2c2.6.2 4.5 2 4.5 5.3"/></symbol>
+  <symbol id="i-estadisticas" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></symbol>
+  <symbol id="i-cierre" viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="11" rx="2"/><path d="M7 10V7a5 5 0 0110 0v3"/></symbol>
+  <symbol id="i-config" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
   <symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-imprimir" viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v7H7z"/></symbol>
@@ -31,17 +35,21 @@
 <aside class="lateral">
   <div class="marca"><span class="logo">中</span><div><b>{{ negocio }}</b><small>Punto de venta</small></div></div>
   <nav>
-    <a href="{% url 'panel' %}" class="{% if n == 'panel' %}on{% endif %}"><svg class="ic"><use href="#i-panel"/></svg>Panel principal</a>
+    {% if user.is_staff %}<a href="{% url 'panel' %}" class="{% if n == 'panel' %}on{% endif %}"><svg class="ic"><use href="#i-panel"/></svg>Panel principal</a>{% endif %}
     <a href="{% url 'venta' %}" class="{% if n == 'venta' %}on{% endif %}"><svg class="ic"><use href="#i-venta"/></svg>Nueva venta</a>
+    <a href="{% url 'historial' %}" class="{% if n == 'historial' or n == 'boleta' %}on{% endif %}"><svg class="ic"><use href="#i-boletas"/></svg>Boletas e historial</a>
     {% if user.is_staff %}
     <a href="{% url 'productos' %}" class="{% if n == 'productos' %}on{% endif %}"><svg class="ic"><use href="#i-productos"/></svg>Productos</a>
     <a href="{% url 'categorias' %}" class="{% if n == 'categorias' %}on{% endif %}"><svg class="ic"><use href="#i-categorias"/></svg>Categorías</a>
     <a href="{% url 'menus' %}" class="{% if n == 'menus' or n == 'menu_nuevo' or n == 'menu_editar' %}on{% endif %}"><svg class="ic"><use href="#i-menus"/></svg>Menús y combos</a>
+    <a href="{% url 'usuarios' %}" class="{% if n == 'usuarios' %}on{% endif %}"><svg class="ic"><use href="#i-usuarios"/></svg>Personal y usuarios</a>
+    <a href="{% url 'estadisticas' %}" class="{% if n == 'estadisticas' %}on{% endif %}"><svg class="ic"><use href="#i-estadisticas"/></svg>Estadísticas y reportes</a>
+    <a href="{% url 'cierre' %}" class="{% if n == 'cierre' or n == 'cierre_detalle' %}on{% endif %}"><svg class="ic"><use href="#i-cierre"/></svg>Cierre de caja</a>
+    <a href="{% url 'configuracion' %}" class="{% if n == 'configuracion' %}on{% endif %}"><svg class="ic"><use href="#i-config"/></svg>Configuración</a>
     {% endif %}
-    <a href="{% url 'historial' %}" class="{% if n == 'historial' or n == 'boleta' %}on{% endif %}"><svg class="ic"><use href="#i-boletas"/></svg>Boletas e historial</a>
   </nav>
   <div class="pie">
-    {% if user.is_staff %}<a href="/admin/"><svg class="ic"><use href="#i-admin"/></svg>Administración avanzada</a>{% endif %}
+    {% if user.is_superuser %}<a href="/admin/"><svg class="ic"><use href="#i-admin"/></svg>Administración avanzada</a>{% endif %}
     <small>Sesión: {{ user.username }}</small>
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
       <button class="salir"><svg class="ic"><use href="#i-salir"/></svg>Cerrar sesión</button></form>

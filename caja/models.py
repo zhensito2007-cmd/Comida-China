@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils.functional import cached_property
 
@@ -11,6 +12,7 @@ class Config(models.Model):
     rut = models.CharField(max_length=20, blank=True)
     direccion = models.CharField("Dirección", max_length=120, blank=True)
     telefono = models.CharField("Teléfono", max_length=30, blank=True)
+    contacto = models.CharField("Contacto (correo, web o red social)", max_length=120, blank=True)
     mensaje_final = models.CharField(max_length=80, blank=True, default="Gracias por su visita")
     iva_pct = models.DecimalField("IVA % incluido en los precios (0 = no mostrar)",
                                   max_digits=4, decimal_places=1, default=19)
@@ -76,6 +78,7 @@ class Venta(models.Model):
     nota = models.CharField("Nota del pedido (mesa, nombre, para llevar...)", max_length=120, blank=True)
     descuento = models.PositiveIntegerField(default=0)   # en pesos; el total ya viene con el descuento aplicado
     metodo_pago = models.CharField(max_length=15, choices=METODOS_PAGO, blank=True)   # vacío = venta anterior sin registro
+    cierre = models.ForeignKey("Cierre", null=True, blank=True, on_delete=models.PROTECT, related_name="ventas")
 
     class Meta:
         ordering = ["-id"]
@@ -182,3 +185,29 @@ class MenuItem(models.Model):
     @property
     def nombre_completo(self):
         return f"{self.producto.nombre} ({self.producto.var_nombre})" if self.variante else self.producto.nombre
+
+
+class Cierre(models.Model):
+    """Cierre de caja: foto del período (las ventas sin cierre) en el momento de cerrar."""
+    creado = models.DateTimeField(auto_now_add=True)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    desde = models.DateTimeField()
+    hasta = models.DateTimeField()
+    n_ventas = models.PositiveIntegerField()
+    total = models.PositiveIntegerField()
+    descuentos = models.PositiveIntegerField(default=0)
+    por_metodo = models.JSONField(default=list)           # [{"clave", "nombre", "n", "total"}]
+    fondo_inicial = models.PositiveIntegerField(default=0)
+    efectivo_esperado = models.PositiveIntegerField()      # fondo inicial + ventas en efectivo
+    efectivo_contado = models.PositiveIntegerField(null=True, blank=True)
+    nota = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"Cierre #{self.pk}"
+
+    @property
+    def diferencia(self):
+        return None if self.efectivo_contado is None else self.efectivo_contado - self.efectivo_esperado

@@ -1,0 +1,24 @@
+{% extends "caja/base.html" %}
+{% block title %}Personal y usuarios{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <div><h1>Personal y usuarios</h1><p>Los trabajadores venden y consultan boletas. Los administradores acceden a todo.</p></div>
+  <button class="btn btn-primario" data-modal="{% url 'usuario_nuevo' %}"><svg class="ic"><use href="#i-mas"/></svg>Nuevo usuario</button>
+</div>
+<div class="tarjeta tabla-caja"><table class="tabla apilable">
+  <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Último acceso</th><th></th></tr></thead><tbody>
+  {% for u in usuarios %}<tr>
+    <td><b>{{ u.username }}</b>{% if u == user %} <span class="ayuda">(tú)</span>{% endif %}</td>
+    <td>{{ u.first_name|default:"—" }}</td>
+    <td>{% if u.is_staff %}Administrador{% else %}Trabajador{% endif %}</td>
+    <td><span class="badge {% if u.is_active %}ok{% else %}off{% endif %}">{% if u.is_active %}Activa{% else %}Desactivada{% endif %}</span></td>
+    <td>{% if u.last_login %}{{ u.last_login|date:"d-m-Y H:i" }}{% else %}<span class="ayuda">Nunca</span>{% endif %}</td>
+    <td class="der"><div class="fila-acciones">
+      <button class="btn btn-secundario btn-chico" data-modal="{% url 'usuario_editar' u.pk %}">Editar</button>
+      {% if u != user %}<form method="post" action="{% url 'usuario_estado' u.pk %}"
+        {% if u.is_active %}data-titulo="¿Desactivar cuenta?" data-boton="Desactivar" data-confirm="«{{ u.username }}» ya no podrá entrar al sistema. Sus ventas anteriores se conservan."{% endif %}>
+        {% csrf_token %}<button class="btn {% if u.is_active %}btn-peligro{% else %}btn-secundario{% endif %} btn-chico">{% if u.is_active %}Desactivar{% else %}Activar{% endif %}</button></form>{% endif %}
+    </div></td>
+  </tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

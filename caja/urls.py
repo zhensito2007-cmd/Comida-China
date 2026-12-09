@@ -1,9 +1,10 @@
 from django.urls import path
 
-from . import views
+from . import views, views_gestion
 
 urlpatterns = [
-    path("", views.panel, name="panel"),
+    path("", views.inicio, name="inicio"),
+    path("panel/", views.panel, name="panel"),
     path("venta/", views.venta, name="venta"),
     path("venta/crear/", views.crear_venta, name="crear_venta"),
     path("boleta/<int:pk>/", views.boleta, name="boleta"),
@@ -23,5 +24,14 @@ urlpatterns = [
     path("menus/<int:pk>/duplicar/", views.menu_duplicar, name="menu_duplicar"),
     path("menus/<int:pk>/estado/", views.menu_estado, name="menu_estado"),
     path("menus/<int:pk>/eliminar/", views.menu_eliminar, name="menu_eliminar"),
+    path("usuarios/", views_gestion.usuarios, name="usuarios"),
+    path("usuarios/nuevo/", views_gestion.usuario_form, name="usuario_nuevo"),
+    path("usuarios/<int:pk>/editar/", views_gestion.usuario_form, name="usuario_editar"),
+    path("usuarios/<int:pk>/estado/", views_gestion.usuario_estado, name="usuario_estado"),
+    path("estadisticas/", views_gestion.estadisticas, name="estadisticas"),
+    path("cierre/", views_gestion.cierre, name="cierre"),
+    path("cierre/cerrar/", views_gestion.cierre_cerrar, name="cierre_cerrar"),
+    path("cierre/<int:pk>/", views_gestion.cierre_detalle, name="cierre_detalle"),
+    path("configuracion/", views_gestion.configuracion, name="configuracion"),
     path("historial/", views.historial, name="historial"),
 ]

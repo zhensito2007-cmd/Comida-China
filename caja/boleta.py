@@ -35,6 +35,8 @@ def texto_boleta(venta, config):
         L += _centrar(config.direccion, w)
     if config.telefono:
         L += _centrar("Tel: " + config.telefono, w)
+    if config.contacto:
+        L += _centrar(config.contacto, w)
     fecha = timezone.localtime(venta.fecha).strftime("%d-%m-%Y %H:%M")
     L += ["-" * w] + _centrar(f"COMPROBANTE DE VENTA N° {venta.pk}", w) + _centrar(fecha, w)
     if venta.nota:
