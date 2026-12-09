@@ -44,6 +44,8 @@ def texto_boleta(venta, config):
         izq = f"  {d.cantidad} x ${fmt(d.precio)}"
         der = f"${fmt(d.subtotal)}"
         L.append(izq + der.rjust(max(1, w - len(izq))))
+        for texto in d.contenido_lineas():
+            L += textwrap.wrap(texto, w, initial_indent="    - ", subsequent_indent="      ")
     L.append("-" * w)
 
     def linea(etiqueta, valor):

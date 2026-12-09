@@ -2,7 +2,7 @@ import sqlite3
 
 from django.core.management.base import BaseCommand, CommandError
 
-from caja.models import Categoria, Config, Producto
+from caja.models import Categoria, Config, Menu, MenuItem, Producto
 
 
 class Command(BaseCommand):
@@ -19,11 +19,12 @@ class Command(BaseCommand):
         except sqlite3.Error as e:
             raise CommandError(f"No pude leer {ruta}: {e}")
 
-        n = 0
+        n, menus_pos = 0, []
         for r in filas:
             k = r.keys()
             if "es_menu" in k and r["es_menu"]:
-                continue  # los menús compuestos aún no existen en la versión web
+                menus_pos.append(r)   # en pos.py un menú es un producto con es_menu=1
+                continue
             cat = None
             if r["categoria"]:
                 cat, _ = Categoria.objects.get_or_create(nombre=r["categoria"])
@@ -34,6 +35,8 @@ class Command(BaseCommand):
                 "var_precio": round(vp) if vp is not None else None,
             })
             n += 1
+
+        n_menus = self._importar_menus(db, menus_pos)
 
         cfg = Config.actual()
         try:
@@ -52,4 +55,24 @@ class Command(BaseCommand):
             except ValueError:
                 pass
         cfg.save()
-        self.stdout.write(self.style.SUCCESS(f"{n} productos importados y configuración copiada."))
+        self.stdout.write(self.style.SUCCESS(f"{n} productos y {n_menus} menús importados; configuración copiada."))
+
+    def _importar_menus(self, db, menus_pos):
+        try:
+            comp = db.execute("SELECT menu, item, variante, cantidad FROM menu_items").fetchall()
+        except sqlite3.Error:
+            return 0
+        total = 0
+        for m in menus_pos:
+            menu, _ = Menu.objects.update_or_create(
+                nombre=m["nombre"], defaults={"precio_especial": round(m["precio"]) or None, "activo": True})
+            menu.items.all().delete()
+            for c in (c for c in comp if c["menu"] == m["codigo"]):
+                p = Producto.objects.filter(codigo=c["item"]).first()
+                if p is None:
+                    continue
+                var = bool(c["variante"]) and bool(p.var_nombre and p.var_precio)
+                MenuItem.objects.update_or_create(menu=menu, producto=p, variante=var,
+                                                  defaults={"cantidad": c["cantidad"]})
+            total += 1
+        return total

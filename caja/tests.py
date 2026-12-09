@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from .boleta import calcular_totales, fmt, texto_boleta
-from .models import Categoria, Config, Producto, Venta
+from .models import Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
 
 class TotalesTests(TestCase):
@@ -234,6 +234,134 @@ class ProductosCategoriasTests(TestCase):
         self.assertEqual(self.client.get("/venta/").context["categorias"], ["Otros"])
 
 
+class MenusTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("mozo", password="x")
+        User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+        mk = lambda c, n, p, **kw: Producto.objects.create(codigo=c, nombre=n, precio=p, **kw)
+        self.arroz, self.pollo = mk("1", "Arroz chaufa", 4000, var_nombre="porción", var_precio=3000), mk("2", "Pollo mongoliano", 6000)
+        self.wantan, self.bebida = mk("3", "Wantán", 2000), mk("4", "Bebida", 1500)
+
+    def crear(self, nombre="Menú familiar", filas=((1, 1), (2, 1), (3, 1), (4, 1)), **extra):
+        datos = {"nombre": nombre, "activo": "on", "comp_producto": [], "comp_cantidad": []}
+        for pid, cant in filas:
+            datos["comp_producto"].append(str(pid)); datos["comp_cantidad"].append(str(cant))
+        datos.update(extra)
+        return self.client.post("/menus/nuevo/", datos)
+
+    def vender(self, items):
+        return self.client.post("/venta/crear/", json.dumps({"items": items}), content_type="application/json")
+
+    # --- cálculo automático (ejemplos del encargo)
+    def test_suma_de_componentes(self):
+        self.assertEqual(self.crear().status_code, 302)
+        a = Menu.objects.get().analisis
+        self.assertEqual((a["normal"], a["final"], a["ahorro"]), (13500, 13500, 0))
+
+    def test_precio_especial_y_ahorro(self):
+        self.crear(filas=((1, 2), (2, 1), (4, 2)), precio_especial="15000")
+        a = Menu.objects.get().analisis
+        self.assertEqual((a["normal"], a["final"], a["ahorro"]), (17000, 15000, 2000))
+
+    def test_variante_como_componente(self):
+        self.crear(filas=[], comp_producto=["1:v", "4"], comp_cantidad=["2", "1"])
+        self.assertEqual(Menu.objects.get().analisis["normal"], 2 * 3000 + 1500)
+
+    def test_cambio_de_precio_se_refleja_en_el_menu(self):
+        self.crear()
+        self.pollo.precio = 7000; self.pollo.save()
+        self.assertEqual(Menu.objects.get().analisis["normal"], 14500)
+
+    def test_precio_invalido_no_muestra_total(self):
+        self.crear()
+        self.wantan.precio = 0; self.wantan.save()
+        a = Menu.objects.get().analisis
+        self.assertIsNone(a["normal"]); self.assertIsNone(a["final"]); self.assertFalse(a["vendible"])
+        self.assertIn("no tiene un precio válido", " ".join(a["bloqueos"]))
+        self.assertContains(self.client.get("/menus/"), "no tiene un precio válido")
+
+    def test_componente_desactivado_bloquea_la_venta(self):
+        self.crear()
+        self.bebida.activo = False; self.bebida.save()
+        self.assertFalse(Menu.objects.get().analisis["vendible"])
+        self.assertEqual(len(self.client.get("/venta/").context["menus"]), 0)
+        m = Menu.objects.get()
+        self.assertEqual(self.vender([{"menu": m.id, "cantidad": 1}]).status_code, 400)
+
+    # --- validaciones
+    def test_validaciones_del_editor(self):
+        for malo in ({"nombre": " "}, {"precio_especial": "99999999"}, {"precio_especial": "99999"},   # mayor que la suma
+                     {"filas": []}, {"filas": ((1, 0),)}, {"filas": ((1, 100),)}, {"filas": ((999, 1),)}):
+            self.assertEqual(self.crear(**malo).status_code, 422, malo)
+        self.crear()
+        self.assertEqual(self.crear().status_code, 422)          # nombre repetido
+        self.assertEqual(Menu.objects.count(), 1)
+
+    def test_filas_repetidas_se_suman(self):
+        self.crear(filas=((4, 1), (4, 2)))
+        self.assertEqual(Menu.objects.get().items.get().cantidad, 3)
+
+    def test_solo_administrador(self):
+        self.client.login(username="mozo", password="x")
+        self.assertEqual(self.client.get("/menus/").status_code, 403)
+        self.assertEqual(self.crear("Otro").status_code, 403)
+
+    # --- editar, duplicar, activar, eliminar
+    def test_editar_duplicar_activar_eliminar(self):
+        self.crear()
+        m = Menu.objects.get()
+        self.client.post(f"/menus/{m.pk}/editar/", {"nombre": "Menú grande", "activo": "on",
+                         "comp_producto": ["2"], "comp_cantidad": ["3"]})
+        m.refresh_from_db()
+        self.assertEqual((m.nombre, m.analisis["normal"]), ("Menú grande", 18000))
+        self.client.post(f"/menus/{m.pk}/duplicar/")
+        copia = Menu.objects.exclude(pk=m.pk).get()
+        self.assertEqual((copia.nombre, copia.activo, copia.analisis["normal"]), ("Menú grande (copia)", False, 18000))
+        self.client.post(f"/menus/{copia.pk}/estado/")
+        copia.refresh_from_db(); self.assertTrue(copia.activo)
+        self.client.post(f"/menus/{copia.pk}/eliminar/")
+        self.assertEqual(Menu.objects.count(), 1)
+
+    def test_producto_en_un_menu_no_se_elimina(self):
+        self.crear()
+        self.client.post(f"/productos/{self.arroz.pk}/eliminar/")
+        self.assertTrue(Producto.objects.filter(pk=self.arroz.pk).exists())
+
+    # --- venta de menús
+    def test_venta_de_menu_guarda_contenido_y_precio_del_servidor(self):
+        self.crear(filas=((1, 2), (2, 1), (4, 2)), precio_especial="15000")
+        m = Menu.objects.get()
+        r = self.client.post("/venta/crear/", json.dumps({"items": [{"menu": m.id, "cantidad": 2, "precio": 1}]}),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        v = Venta.objects.get(); d = v.detalles.get()
+        self.assertEqual((v.total, d.precio, d.cantidad, d.menu_id), (30000, 15000, 2, m.id))
+        self.assertEqual(d.contenido_lineas(), ["4 x Arroz chaufa", "2 x Pollo mongoliano", "4 x Bebida"])
+        self.assertIn("    - 4 x Arroz chaufa", texto_boleta(v, Config.actual()))
+
+    def test_editar_menu_o_precios_no_cambia_ventas_viejas(self):
+        self.crear(); m = Menu.objects.get()
+        self.vender([{"menu": m.id, "cantidad": 1}])
+        self.pollo.precio = 9000; self.pollo.save()
+        self.client.post(f"/menus/{m.pk}/eliminar/")
+        d = DetalleVenta.objects.get()
+        self.assertEqual((d.nombre, d.precio, d.menu_id), ("Menú familiar", 13500, None))
+        self.assertEqual(len(d.contenido), 4)
+
+    def test_menu_y_productos_en_el_mismo_pedido(self):
+        self.crear(); m = Menu.objects.get()
+        self.vender([{"menu": m.id, "cantidad": 1}, {"id": self.bebida.id, "cantidad": 2}])
+        self.assertEqual(Venta.objects.get().total, 13500 + 3000)
+        self.assertEqual(self.client.get("/venta/").context["menus"][0]["precio"], 13500)
+
+    def test_menu_desactivado_no_se_vende(self):
+        self.crear(); m = Menu.objects.get()
+        self.client.post(f"/menus/{m.pk}/estado/")
+        self.assertEqual(self.vender([{"menu": m.id, "cantidad": 1}]).status_code, 400)
+        self.assertEqual(Venta.objects.count(), 0)
+
+
 class ImportarTests(TestCase):
     def test_importa_desde_pos_db(self):
         with tempfile.TemporaryDirectory() as d:
@@ -242,6 +370,8 @@ class ImportarTests(TestCase):
             c.execute("CREATE TABLE productos (codigo TEXT, nombre TEXT, precio REAL, categoria TEXT, "
                       "var_nombre TEXT, var_precio REAL, es_menu INTEGER)")
             c.execute("CREATE TABLE config (clave TEXT, valor TEXT)")
+            c.execute("CREATE TABLE menu_items (menu TEXT, item TEXT, variante INTEGER, cantidad INTEGER)")
+            c.executemany("INSERT INTO menu_items VALUES (?,?,?,?)", [("M1", "001", 1, 2), ("M1", "NOEXISTE", 0, 1)])
             c.executemany("INSERT INTO productos VALUES (?,?,?,?,?,?,?)", [
                 ("001", "Arroz", 4500.0, "Menú", "porción", 3000.0, 0),
                 ("M1", "Menú combo", 9000.0, "Menú", "", None, 1)])
@@ -251,4 +381,8 @@ class ImportarTests(TestCase):
             call_command("importar_pos_db", ruta, verbosity=0)
         p = Producto.objects.get()
         self.assertEqual((p.codigo, p.precio, p.var_precio), ("001", 4500, 3000))
+        m = Menu.objects.get()
+        self.assertEqual((m.nombre, m.precio_especial), ("Menú combo", 9000))
+        it = m.items.get()                                   # el componente inexistente se omite
+        self.assertEqual((it.producto_id, it.variante, it.cantidad), (p.id, True, 2))
         self.assertEqual(Config.actual().nombre_negocio, "Dragón Rojo")

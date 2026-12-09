@@ -19,6 +19,7 @@
 {% endblock %}
 {% block content %}
 {{ productos|json_script:"datos-productos" }}
+{{ menus|json_script:"datos-menus" }}
 <div class="cabecera"><div><h1>Nueva venta</h1><p>Toca los productos para armar el pedido.</p></div></div>
 <div class="pos">
   <section>
@@ -41,22 +42,25 @@
 <script>
 const productos = JSON.parse(document.getElementById("datos-productos").textContent);
 const fmt = n => "$" + n.toLocaleString("es-CL");
-let categoria = null, carro = [];   // carro: {id, variante, cantidad}
+const menus = JSON.parse(document.getElementById("datos-menus").textContent);
+const MENUS = "__menus";
+let categoria = null, carro = [];   // carro: {tipo: "p" producto | "m" menú, id, variante, cantidad}
 
 const porId = Object.fromEntries(productos.map(p => [p.id, p]));
-const precioDe = l => (l.variante ? porId[l.id].var_precio : porId[l.id].precio);
-const nombreDe = l => porId[l.id].nombre + (l.variante ? " (" + porId[l.id].var_nombre + ")" : "");
+const menuPorId = Object.fromEntries(menus.map(m => [m.id, m]));
+const precioDe = l => l.tipo === "m" ? menuPorId[l.id].precio : (l.variante ? porId[l.id].var_precio : porId[l.id].precio);
+const nombreDe = l => l.tipo === "m" ? menuPorId[l.id].nombre : porId[l.id].nombre + (l.variante ? " (" + porId[l.id].var_nombre + ")" : "");
 
-function agregar(id, variante) {
-  const l = carro.find(x => x.id === id && x.variante === variante);
-  l ? l.cantidad++ : carro.push({id, variante, cantidad: 1});
+function agregar(id, variante, tipo = "p") {
+  const l = carro.find(x => x.tipo === tipo && x.id === id && x.variante === variante);
+  l ? l.cantidad++ : carro.push({tipo, id, variante, cantidad: 1});
   dibujar();
 }
 function dibujarProductos() {
   const cats = [...new Set(productos.map(p => p.categoria))];
   const tabs = document.getElementById("tabs");
   tabs.innerHTML = "";
-  [["Todas", null], ...cats.map(c => [c, c])].forEach(([txt, val]) => {
+  [["Todas", null], ...(menus.length ? [["Menús y combos", MENUS]] : []), ...cats.map(c => [c, c])].forEach(([txt, val]) => {
     const b = document.createElement("button");
     b.className = "btn btn-secundario" + (categoria === val ? " on" : ""); b.textContent = txt;
     b.onclick = () => { categoria = val; dibujarProductos(); };
@@ -64,7 +68,16 @@ function dibujarProductos() {
   });
   const grid = document.getElementById("grid");
   grid.innerHTML = "";
-  productos.filter(p => !categoria || p.categoria === categoria).forEach(p => {
+  if (!categoria || categoria === MENUS) menus.forEach(m => {
+    const b = document.createElement("button");
+    b.className = "prod menu";
+    b.innerHTML = `<b></b><small></small><span>${fmt(m.precio)}</span>`;
+    b.querySelector("b").textContent = m.nombre;
+    b.querySelector("small").textContent = m.contenido.join(" · ") + (m.ahorro ? "  (ahorras " + fmt(m.ahorro) + ")" : "");
+    b.onclick = () => agregar(m.id, false, "m");
+    grid.appendChild(b);
+  });
+  productos.filter(p => categoria !== MENUS && (!categoria || p.categoria === categoria)).forEach(p => {
     const b = document.createElement("button");
     b.className = "prod";
     b.innerHTML = `<b></b><span>${fmt(p.precio)}</span>`;
@@ -113,7 +126,7 @@ document.getElementById("cobrar").onclick = async () => {
   const r = await fetch("{% url 'crear_venta' %}", {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value},
-    body: JSON.stringify({items: carro, nota: document.getElementById("nota").value}),
+    body: JSON.stringify({items: carro.map(l => l.tipo === "m" ? {menu: l.id, cantidad: l.cantidad} : {id: l.id, variante: l.variante, cantidad: l.cantidad}), nota: document.getElementById("nota").value}),
   });
   const d = await r.json();
   if (r.ok) { location.href = d.url; } else { err.textContent = d.error || "Error"; err.style.display = "block"; }

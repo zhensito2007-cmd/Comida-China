@@ -17,5 +17,11 @@ urlpatterns = [
     path("categorias/nueva/", views.categoria_form, name="categoria_nueva"),
     path("categorias/<int:pk>/editar/", views.categoria_form, name="categoria_editar"),
     path("categorias/<int:pk>/eliminar/", views.categoria_eliminar, name="categoria_eliminar"),
+    path("menus/", views.menus, name="menus"),
+    path("menus/nuevo/", views.menu_form, name="menu_nuevo"),
+    path("menus/<int:pk>/editar/", views.menu_form, name="menu_editar"),
+    path("menus/<int:pk>/duplicar/", views.menu_duplicar, name="menu_duplicar"),
+    path("menus/<int:pk>/estado/", views.menu_estado, name="menu_estado"),
+    path("menus/<int:pk>/eliminar/", views.menu_eliminar, name="menu_eliminar"),
     path("historial/", views.historial, name="historial"),
 ]

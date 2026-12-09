@@ -1,0 +1,33 @@
+{% extends "caja/base.html" %}
+{% load formato %}
+{% block title %}Menús y combos{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <div><h1>Menús y combos</h1><p>Armados con tus productos. El precio se calcula solo y sigue los cambios de precio de cada producto.</p></div>
+  <a class="btn btn-primario" href="{% url 'menu_nuevo' %}"><svg class="ic"><use href="#i-mas"/></svg>Nuevo menú</a>
+</div>
+<div class="tarjeta tabla-caja"><table class="tabla apilable">
+  <thead><tr><th>Menú</th><th class="der">Suma de productos</th><th class="der">Precio del menú</th><th class="der">Ahorro</th><th>Estado</th><th></th></tr></thead><tbody>
+  {% for m in menus %}{% with a=m.analisis %}
+  <tr>
+    <td><b>{{ m.nombre }}</b>
+      {% if m.descripcion %}<div class="ayuda">{{ m.descripcion|truncatechars:90 }}</div>{% endif %}
+      <div class="contenido-menu">{% for l in a.lineas %}{{ l.item.cantidad }} × {{ l.item.nombre_completo }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>
+      {% for b in a.bloqueos %}<div class="aviso-menu">⚠ {{ b }}</div>{% endfor %}
+      {% for b in a.avisos %}<div class="aviso-menu suave">⚠ {{ b }}</div>{% endfor %}
+    </td>
+    <td class="der">{% if a.normal is not None %}{{ a.normal|peso }}{% else %}<span class="ayuda">Sin total</span>{% endif %}</td>
+    <td class="der"><b>{% if a.final is not None and not a.bloqueos %}{{ a.final|peso }}{% else %}—{% endif %}</b></td>
+    <td class="der">{% if a.ahorro %}{{ a.ahorro|peso }}{% else %}—{% endif %}</td>
+    <td>{% if not m.activo %}<span class="badge off">Desactivado</span>{% elif a.vendible %}<span class="badge ok">Disponible</span>{% else %}<span class="badge off">No disponible</span>{% endif %}</td>
+    <td class="der"><div class="fila-acciones">
+      <a class="btn btn-secundario btn-chico" href="{% url 'menu_editar' m.pk %}">Editar</a>
+      <form method="post" action="{% url 'menu_duplicar' m.pk %}">{% csrf_token %}<button class="btn btn-secundario btn-chico">Duplicar</button></form>
+      <form method="post" action="{% url 'menu_estado' m.pk %}">{% csrf_token %}<button class="btn btn-secundario btn-chico">{% if m.activo %}Desactivar{% else %}Activar{% endif %}</button></form>
+      <form method="post" action="{% url 'menu_eliminar' m.pk %}" data-titulo="¿Eliminar menú?" data-boton="Eliminar"
+            data-confirm="Se eliminará «{{ m.nombre }}». Las ventas ya registradas no cambian.">{% csrf_token %}<button class="btn btn-peligro btn-chico">Eliminar</button></form>
+    </div></td>
+  </tr>{% endwith %}
+  {% empty %}<tr><td colspan="6" class="vacio">Aún no hay menús. Crea el primero con «Nuevo menú».</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
