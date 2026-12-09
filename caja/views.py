@@ -54,6 +54,12 @@ def _modal(request, form, titulo, action, mensaje_ok):
 
 
 @login_required
+def inicio(request):
+    """Pantalla de entrada: administradores al panel, trabajadores directo a vender."""
+    return redirect("panel" if request.user.is_staff else "venta")
+
+
+@admin_requerido
 def panel(request):
     hoy = timezone.localdate()
     r = Venta.objects.filter(fecha__date=hoy).aggregate(n=Count("id"), total=Sum("total"))

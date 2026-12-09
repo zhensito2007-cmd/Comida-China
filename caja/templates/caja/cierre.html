@@ -1,0 +1,51 @@
+{% extends "caja/base.html" %}
+{% load formato %}
+{% block title %}Cierre de caja{% endblock %}
+{% block content %}
+<div class="cabecera"><div><h1>Cierre de caja</h1><p>Resume las ventas desde el último cierre.</p></div></div>
+{% if resumen.n %}
+{% if atrasadas %}<div class="alerta">Hay ventas de días anteriores sin cerrar (desde el {{ limites.desde|date:"d-m-Y" }}). Se incluirán en este cierre.</div>{% endif %}
+<div class="grid-tarjetas">
+  <div class="tarjeta dato"><small>Total vendido</small><b>{{ resumen.total|peso }}</b></div>
+  <div class="tarjeta dato"><small>Transacciones</small><b>{{ resumen.n }}</b></div>
+  <div class="tarjeta dato"><small>Descuentos</small><b>{{ resumen.descuentos|peso }}</b></div>
+  <div class="tarjeta dato"><small>Período</small><b style="font-size:1rem">{{ limites.desde|date:"d-m H:i" }} → {{ limites.hasta|date:"d-m H:i" }}</b></div>
+</div>
+<div class="dos-col" style="margin-bottom:24px;align-items:start">
+  <section class="tarjeta tabla-caja"><h2 style="padding:18px 18px 0">Ventas por método de pago</h2>
+    <table class="tabla"><thead><tr><th>Método</th><th class="der">Ventas</th><th class="der">Total</th></tr></thead><tbody>
+    {% for m in metodos %}<tr><td>{{ m.nombre }}</td><td class="der">{{ m.n }}</td><td class="der">{{ m.total|peso }}</td></tr>{% endfor %}</tbody></table></section>
+  <form method="post" action="{% url 'cierre_cerrar' %}" class="tarjeta" data-titulo="¿Cerrar la caja?" data-boton="Cerrar caja"
+        data-confirm="Se guardará el cierre con {{ resumen.n }} venta{{ resumen.n|pluralize }} por {{ resumen.total|peso }}. Las próximas ventas quedarán en un período nuevo.">
+    {% csrf_token %}<h2>Cerrar caja</h2>
+    <div class="campo"><label for="{{ form.fondo_inicial.id_for_label }}">{{ form.fondo_inicial.label }}</label>{{ form.fondo_inicial }}</div>
+    <div class="resumen" style="margin:0 0 12px"><div><span>Ventas en efectivo</span><b>{{ efectivo|peso }}</b></div>
+      <div><span>Efectivo esperado en caja</span><b id="esperado" data-ventas="{{ efectivo }}">{{ efectivo|peso }}</b></div></div>
+    <div class="campo"><label for="{{ form.efectivo_contado.id_for_label }}">{{ form.efectivo_contado.label }}</label>{{ form.efectivo_contado }}
+      <small id="diferencia" class="ayuda"></small></div>
+    <div class="campo"><label for="{{ form.nota.id_for_label }}">{{ form.nota.label }}</label>{{ form.nota }}</div>
+    <button class="btn btn-primario btn-bloque btn-grande">Cerrar caja</button>
+  </form>
+</div>
+<script>
+const fmt = n => "$" + n.toLocaleString("es-CL"), esp = document.getElementById("esperado");
+function recalcular() {
+  const fondo = parseInt(document.getElementById("id_fondo_inicial").value) || 0, ventas = parseInt(esp.dataset.ventas);
+  esp.textContent = fmt(fondo + ventas);
+  const c = document.getElementById("id_efectivo_contado").value, d = document.getElementById("diferencia");
+  if (c === "") { d.textContent = ""; return; }
+  const dif = parseInt(c) - (fondo + ventas);
+  d.textContent = dif === 0 ? "La caja cuadra." : (dif > 0 ? "Sobran " + fmt(dif) : "Faltan " + fmt(-dif));
+}
+["id_fondo_inicial", "id_efectivo_contado"].forEach(id => document.getElementById(id).addEventListener("input", recalcular));
+recalcular();
+</script>
+{% else %}<div class="tarjeta vacio">No hay ventas por cerrar. Cuando registres ventas aparecerá aquí el resumen.</div>{% endif %}
+<section class="tarjeta tabla-caja"><h2 style="padding:18px 18px 0">Cierres anteriores</h2>
+<table class="tabla apilable"><thead><tr><th>N°</th><th>Cerrado</th><th>Período</th><th class="der">Ventas</th><th class="der">Total</th><th class="der">Efectivo esperado</th><th class="der">Diferencia</th><th></th></tr></thead><tbody>
+{% for c in cierres %}<tr><td><b>#{{ c.pk }}</b></td><td>{{ c.creado|date:"d-m-Y H:i" }}</td><td>{{ c.desde|date:"d-m H:i" }} → {{ c.hasta|date:"d-m H:i" }}</td>
+  <td class="der">{{ c.n_ventas }}</td><td class="der">{{ c.total|peso }}</td><td class="der">{{ c.efectivo_esperado|peso }}</td>
+  <td class="der">{% if c.diferencia is None %}—{% elif c.diferencia == 0 %}Cuadra{% else %}{{ c.diferencia }}{% endif %}</td>
+  <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'cierre_detalle' c.pk %}">Ver</a></td></tr>
+{% empty %}<tr><td colspan="8" class="vacio">Aún no se ha cerrado la caja.</td></tr>{% endfor %}</tbody></table></section>
+{% endblock %}

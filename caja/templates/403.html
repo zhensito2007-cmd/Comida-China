@@ -1,0 +1,9 @@
+{% extends "caja/base.html" %}
+{% block title %}Sin permiso{% endblock %}
+{% block content %}
+<div class="tarjeta" style="max-width:520px;margin:40px auto;text-align:center">
+  <h2 style="font-size:1.3rem;margin-bottom:8px">No tienes permiso para esta sección</h2>
+  <p style="color:var(--texto-suave,#666);margin-bottom:16px">Esta sección es solo para administradores.</p>
+  <a class="btn btn-primario" href="/">Volver al inicio</a>
+</div>
+{% endblock %}

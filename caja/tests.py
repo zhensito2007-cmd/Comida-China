@@ -9,8 +9,10 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from . import reportes
 from .boleta import calcular_totales, fmt, texto_boleta
-from .models import Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
+from .forms import motivo_bloqueo
+from .models import Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
 
 class TotalesTests(TestCase):
@@ -92,11 +94,11 @@ class VentaTests(TestCase):
 
 class PanelTests(TestCase):
     def setUp(self):
-        User.objects.create_user("caja", password="x")
+        User.objects.create_user("caja", password="x", is_staff=True)
         self.client.login(username="caja", password="x")
 
     def test_panel_vacio(self):
-        r = self.client.get("/")
+        r = self.client.get("/panel/")
         self.assertContains(r, "Todavía no se ha registrado ninguna venta")
         self.assertEqual(r.context["n"], 0)
 
@@ -105,24 +107,41 @@ class PanelTests(TestCase):
         arroz = Producto.objects.create(codigo="004", nombre="Arroz", precio=4500)
         for items in ([{"id": te.id, "cantidad": 3}], [{"id": arroz.id, "cantidad": 1}, {"id": te.id, "cantidad": 1}]):
             self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
-        r = self.client.get("/")
+        r = self.client.get("/panel/")
         self.assertEqual((r.context["n"], r.context["total"], r.context["promedio"]), (2, 8500, 4250))
         self.assertEqual([(p["nombre"], p["c"]) for p in r.context["top"]], [("Té", 4), ("Arroz", 1)])
         self.assertEqual(r.context["semana"][-1]["total"], 8500)
         self.assertContains(r, "$8.500")        # formato chileno con punto de miles
         self.assertContains(r, "$4.250")
 
-    def test_navegacion_lateral_y_paginas(self):
+    def test_navegacion_completa_del_administrador(self):
         r = self.client.get("/venta/")
-        for texto in ("Panel principal", "Nueva venta", "Boletas e historial"):
+        for texto in ("Panel principal", "Nueva venta", "Boletas e historial", "Productos", "Categorías", "Menús y combos",
+                      "Personal y usuarios", "Estadísticas y reportes", "Cierre de caja", "Configuración"):
             self.assertContains(r, texto)
-        self.assertNotContains(r, "Administración avanzada")   # solo para administradores
+        self.assertNotContains(r, "Administración avanzada")   # solo superusuario
         self.assertEqual(self.client.get("/historial/").status_code, 200)
 
-    def test_admin_ve_enlace_avanzado(self):
+    def test_trabajador_solo_ve_ventas_e_historial(self):
+        User.objects.create_user("mozo", password="x")
+        self.client.login(username="mozo", password="x")
+        r = self.client.get("/venta/")
+        for texto in ("Nueva venta", "Boletas e historial"):
+            self.assertContains(r, texto)
+        for ruta in ("/panel/", "/productos/", "/categorias/", "/menus/", "/usuarios/", "/estadisticas/", "/cierre/", "/configuracion/"):
+            self.assertNotContains(r, f'href="{ruta}"')
+        self.assertEqual(self.client.get("/panel/").status_code, 403)
+
+    def test_superusuario_ve_enlace_avanzado(self):
         User.objects.create_superuser("jefe", password="x")
         self.client.login(username="jefe", password="x")
-        self.assertContains(self.client.get("/"), "Administración avanzada")
+        self.assertContains(self.client.get("/panel/"), "Administración avanzada")
+
+    def test_entrada_segun_rol(self):
+        self.assertEqual(self.client.get("/")["Location"], "/panel/")
+        User.objects.create_user("mozo", password="x")
+        self.client.login(username="mozo", password="x")
+        self.assertEqual(self.client.get("/")["Location"], "/venta/")
 
 
 class ProductosCategoriasTests(TestCase):
@@ -476,6 +495,264 @@ class VentasYComprobantesTests(TestCase):
             self.assertContains(r, esperado)
 
 
+class UsuariosTests(TestCase):
+    def setUp(self):
+        self.jefe = User.objects.create_user("jefe", password="Clave-Segura-1", is_staff=True)
+        self.mozo = User.objects.create_user("mozo", password="Clave-Segura-1", first_name="Mozo")
+        self.client.login(username="jefe", password="Clave-Segura-1")
+
+    def datos(self, **extra):
+        d = {"username": "ana", "first_name": "Ana", "rol": "trabajador", "password1": "Cocina-Wok-77",
+             "password2": "Cocina-Wok-77", "is_active": "on"}
+        d.update(extra)
+        return d
+
+    def test_solo_administrador(self):
+        self.client.login(username="mozo", password="Clave-Segura-1")
+        for url in ("/usuarios/", "/usuarios/nuevo/", f"/usuarios/{self.jefe.pk}/editar/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.assertEqual(self.client.post(f"/usuarios/{self.jefe.pk}/estado/").status_code, 403)
+
+    def test_crear_trabajador_y_administrador(self):
+        self.assertEqual(self.client.post("/usuarios/nuevo/", self.datos()).json(), {"ok": True})
+        ana = User.objects.get(username="ana")
+        self.assertFalse(ana.is_staff); self.assertTrue(ana.check_password("Cocina-Wok-77"))
+        self.assertNotEqual(ana.password, "Cocina-Wok-77")                      # guardada con hash
+        self.client.post("/usuarios/nuevo/", self.datos(username="beto", rol="administrador"))
+        self.assertTrue(User.objects.get(username="beto").is_staff)
+        self.client.logout()
+        self.assertTrue(self.client.login(username="ana", password="Cocina-Wok-77"))
+
+    def test_validaciones(self):
+        for malo in ({"password1": "", "password2": ""}, {"password2": "otra"}, {"password1": "abc", "password2": "abc"},
+                     {"password1": "12345678", "password2": "12345678"}, {"username": "con espacio"}, {"username": "JEFE"},
+                     {"first_name": ""}, {"rol": "dios"}):
+            self.assertEqual(self.client.post("/usuarios/nuevo/", self.datos(**malo)).status_code, 422, malo)
+        self.assertEqual(User.objects.count(), 2)
+
+    def test_editar_rol_nombre_y_contrasena_opcional(self):
+        d = self.datos(username="mozo", first_name="Mozo Nuevo", rol="administrador", password1="", password2="")
+        self.assertEqual(self.client.post(f"/usuarios/{self.mozo.pk}/editar/", d).json(), {"ok": True})
+        self.mozo.refresh_from_db()
+        self.assertTrue(self.mozo.is_staff); self.assertEqual(self.mozo.first_name, "Mozo Nuevo")
+        self.assertTrue(self.mozo.check_password("Clave-Segura-1"))              # vacía = no cambia
+        self.client.post(f"/usuarios/{self.mozo.pk}/editar/", self.datos(username="mozo", password1="Otra-Clave-55", password2="Otra-Clave-55"))
+        self.mozo.refresh_from_db(); self.assertTrue(self.mozo.check_password("Otra-Clave-55"))
+        self.assertFalse(self.mozo.is_staff)
+
+    def test_desactivar_y_activar(self):
+        self.client.post(f"/usuarios/{self.mozo.pk}/estado/")
+        self.mozo.refresh_from_db(); self.assertFalse(self.mozo.is_active)
+        self.client.logout()
+        self.assertFalse(self.client.login(username="mozo", password="Clave-Segura-1"))
+        self.client.login(username="jefe", password="Clave-Segura-1")
+        self.client.post(f"/usuarios/{self.mozo.pk}/estado/")
+        self.mozo.refresh_from_db(); self.assertTrue(self.mozo.is_active)
+
+    def test_no_puede_bloquearse_a_si_mismo(self):
+        self.client.post(f"/usuarios/{self.jefe.pk}/estado/")
+        self.jefe.refresh_from_db(); self.assertTrue(self.jefe.is_active)
+        r = self.client.post(f"/usuarios/{self.jefe.pk}/editar/", self.datos(username="jefe", rol="trabajador", password1="", password2=""))
+        self.assertEqual(r.status_code, 422)
+        self.jefe.refresh_from_db(); self.assertTrue(self.jefe.is_staff)
+
+    def test_siempre_queda_un_administrador_activo(self):
+        otro = User.objects.create_user("otro", password="x", is_staff=True)
+        self.client.post(f"/usuarios/{otro.pk}/estado/")                       # hay otro administrador: se puede
+        otro.refresh_from_db(); self.assertFalse(otro.is_active)
+        self.assertIn("al menos un administrador", motivo_bloqueo(self.jefe, self.mozo, True))   # el único activo
+        self.assertIsNone(motivo_bloqueo(self.mozo, self.jefe, False))
+
+    def test_superusuario_no_pasa_a_trabajador(self):
+        root = User.objects.create_superuser("root", password="Clave-Segura-1")
+        r = self.client.post(f"/usuarios/{root.pk}/editar/", self.datos(username="root", rol="trabajador", password1="", password2=""))
+        self.assertEqual(r.status_code, 422)
+
+
+class ConfiguracionTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("mozo", password="x")
+        User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+
+    def datos(self, **extra):
+        d = {"nombre_negocio": "Dragón Rojo", "nombre_jefe": "Sr. Li", "rut": "76.123.456-7", "direccion": "Av. 123",
+             "telefono": "+56 9 1111 2222", "contacto": "hola@dragonrojo.cl", "mensaje_final": "¡Vuelva pronto!",
+             "iva_pct": "19", "papel": "58", "imp_vid": "04B8", "imp_pid": "0e15"}
+        d.update(extra)
+        return d
+
+    def test_solo_administrador(self):
+        self.client.login(username="mozo", password="x")
+        self.assertEqual(self.client.get("/configuracion/").status_code, 403)
+        self.assertEqual(self.client.post("/configuracion/", self.datos()).status_code, 403)
+
+    def test_guardar_y_usar_en_el_comprobante(self):
+        self.assertEqual(self.client.post("/configuracion/", self.datos()).status_code, 302)
+        c = Config.actual()
+        self.assertEqual((c.nombre_negocio, c.papel, c.imp_vid, c.imp_pid), ("Dragón Rojo", "58", "04b8", "0e15"))
+        p = Producto.objects.create(codigo="1", nombre="Té", precio=1000)
+        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
+                         content_type="application/json")
+        t = texto_boleta(Venta.objects.get(), Config.actual())
+        for esperado in ("Dragón Rojo", "Sr. Li", "RUT: 76.123.456-7", "Av. 123", "Tel: +56 9 1111 2222", "hola@dragonrojo.cl", "¡Vuelva pronto!"):
+            self.assertIn(esperado, t)
+        self.assertTrue(all(len(l) <= 32 for l in t.splitlines()))
+        self.assertContains(self.client.get("/boleta/1/"), "Imprimir en impresora USB")   # ya hay impresora configurada
+
+    def test_validaciones(self):
+        for malo in ({"iva_pct": "150"}, {"iva_pct": "-1"}, {"iva_pct": "abc"}, {"imp_vid": "zz"}, {"imp_pid": ""},
+                     {"nombre_negocio": "   "}, {"papel": "100"}):
+            self.assertEqual(self.client.post("/configuracion/", self.datos(**malo)).status_code, 422, malo)
+        self.assertEqual(Config.actual().nombre_negocio, "Mi Restaurante")
+
+
+class EstadisticasTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("mozo", password="x")
+        User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+        self.arroz = Producto.objects.create(codigo="1", nombre="Arroz", precio=4000)
+        self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
+        self.menu = Menu.objects.create(nombre="Combo", precio_especial=5000)
+        MenuItem.objects.create(menu=self.menu, producto=self.arroz, cantidad=1)
+        MenuItem.objects.create(menu=self.menu, producto=self.te, cantidad=1)
+        self.hoy = timezone.localdate()
+
+    def vender(self, items, dias_atras=0, metodo="efectivo", **extra):
+        r = self.client.post("/venta/crear/", json.dumps({"items": items, "metodo_pago": metodo, **extra}),
+                             content_type="application/json")
+        v = Venta.objects.latest("id")
+        Venta.objects.filter(pk=v.pk).update(fecha=timezone.now() - timedelta(days=dias_atras))
+        return v
+
+    def datos(self):
+        self.vender([{"id": self.arroz.id, "cantidad": 2}])                                    # 8.000 hoy, efectivo
+        self.vender([{"menu": self.menu.id, "cantidad": 1}, {"id": self.te.id, "cantidad": 1}], 0, "debito")   # 6.000 hoy
+        self.vender([{"id": self.te.id, "cantidad": 3}], 2, "credito", descuento={"tipo": "monto", "valor": 500})  # 2.500, hace 2 días
+
+    def test_solo_administrador(self):
+        self.client.login(username="mozo", password="x")
+        self.assertEqual(self.client.get("/estadisticas/").status_code, 403)
+
+    def test_resumen_y_metodos_salen_de_las_ventas_reales(self):
+        self.datos()
+        r = self.client.get("/estadisticas/")
+        self.assertEqual(r.context["resumen"], {"n": 3, "total": 16500, "descuentos": 500, "promedio": 5500})
+        metodos = {m["clave"]: (m["n"], m["total"]) for m in r.context["metodos"]}
+        self.assertEqual(metodos, {"efectivo": (1, 8000), "transferencia": (0, 0), "debito": (1, 6000), "credito": (1, 2500)})
+        self.assertContains(r, "$16.500")
+
+    def test_ranking_separa_productos_y_menus(self):
+        self.datos()
+        r = self.client.get("/estadisticas/")
+        self.assertEqual([(p["nombre"], p["c"]) for p in r.context["productos"]], [("Té", 4), ("Arroz", 2)])
+        self.assertEqual([(p["nombre"], p["c"]) for p in r.context["menus"]], [("Combo", 1)])
+
+    def test_serie_por_dia_con_ceros_y_acumulado(self):
+        self.datos()
+        s = self.client.get("/estadisticas/?agrupar=dia").context["serie"]
+        self.assertEqual(len(s), 30)                                                           # 30 días por defecto
+        self.assertEqual([(f["total"], f["acumulado"]) for f in s[-3:]], [(2500, 2500), (0, 2500), (14000, 16500)])
+        self.assertEqual(sum(f["total"] for f in s), 16500)
+
+    def test_agrupar_por_semana_y_mes_conserva_el_total(self):
+        self.datos()
+        for agr in ("semana", "mes"):
+            s = self.client.get(f"/estadisticas/?agrupar={agr}").context["serie"]
+            self.assertEqual(sum(f["total"] for f in s), 16500, agr)
+            self.assertEqual(sum(f["n"] for f in s), 3, agr)
+            self.assertEqual(s[-1]["acumulado"], 16500)
+
+    def test_filtros_de_fecha_y_valores_invalidos(self):
+        self.datos()
+        antes = self.client.get(f"/estadisticas/?desde={self.hoy - timedelta(days=1)}&hasta={self.hoy}").context["resumen"]
+        self.assertEqual((antes["n"], antes["total"]), (2, 14000))                             # sin la de hace 2 días
+        invertido = self.client.get(f"/estadisticas/?desde={self.hoy}&hasta={self.hoy - timedelta(days=5)}").context["resumen"]
+        self.assertEqual(invertido["n"], 3)                                                    # rango invertido se corrige
+        r = self.client.get("/estadisticas/?desde=basura&hasta=&agrupar=hacker")
+        self.assertEqual((r.status_code, r.context["agrupar"]), (200, "dia"))
+
+    def test_periodo_sin_ventas(self):
+        self.assertContains(self.client.get("/estadisticas/"), "No hay ventas entre")
+
+
+class CierreTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("mozo", password="x")
+        self.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+        self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
+
+    def vender(self, n=1, metodo="efectivo"):
+        self.client.post("/venta/crear/", json.dumps({"metodo_pago": metodo, "items": [{"id": self.te.id, "cantidad": n}]}),
+                         content_type="application/json")
+
+    def cerrar(self, **extra):
+        return self.client.post("/cierre/cerrar/", {"fondo_inicial": "", "efectivo_contado": "", "nota": "", **extra})
+
+    def test_solo_administrador(self):
+        self.vender()
+        self.client.login(username="mozo", password="x")
+        self.assertEqual(self.client.get("/cierre/").status_code, 403)
+        self.assertEqual(self.cerrar().status_code, 403)
+        self.assertFalse(Cierre.objects.exists())
+
+    def test_resumen_del_periodo_abierto(self):
+        self.vender(2); self.vender(1, "debito"); self.vender(3, "transferencia")
+        c = self.client.get("/cierre/").context
+        self.assertEqual((c["resumen"]["n"], c["resumen"]["total"], c["efectivo"]), (3, 6000, 2000))
+        self.assertEqual({m["clave"]: m["total"] for m in c["metodos"]}, {"efectivo": 2000, "transferencia": 3000, "debito": 1000, "credito": 0})
+
+    def test_cerrar_caja_guarda_foto_y_cierra_las_ventas(self):
+        self.vender(2); self.vender(1, "debito")
+        r = self.cerrar(fondo_inicial="10000", efectivo_contado="11500", nota="Turno noche")
+        c = Cierre.objects.get()
+        self.assertEqual(r["Location"], f"/cierre/{c.pk}/")
+        self.assertEqual((c.n_ventas, c.total, c.fondo_inicial, c.efectivo_esperado, c.efectivo_contado, c.diferencia),
+                         (2, 3000, 10000, 12000, 11500, -500))
+        self.assertEqual((c.usuario, c.nota), (self.jefe, "Turno noche"))
+        self.assertEqual(Venta.objects.filter(cierre=c).count(), 2)
+        self.assertEqual({m["clave"]: m["total"] for m in c.por_metodo}["debito"], 1000)
+        self.assertContains(self.client.get(f"/cierre/{c.pk}/"), "Faltan")
+
+    def test_no_se_cierra_dos_veces_y_el_periodo_siguiente_es_nuevo(self):
+        self.vender()
+        self.cerrar()
+        self.assertEqual(self.client.get("/cierre/").context["resumen"]["n"], 0)
+        self.assertContains(self.client.post("/cierre/cerrar/", {}, follow=True), "No hay ventas por cerrar")
+        self.assertEqual(Cierre.objects.count(), 1)
+        self.vender(5)
+        self.assertEqual(self.client.get("/cierre/").context["resumen"]["total"], 5000)
+        self.cerrar()
+        primero, segundo = Cierre.objects.order_by("id")
+        self.assertEqual((primero.total, segundo.total), (1000, 5000))
+
+    def test_montos_invalidos_no_cierran(self):
+        self.vender()
+        for malo in ({"fondo_inicial": "-5"}, {"efectivo_contado": "-1"}, {"fondo_inicial": "abc"}, {"fondo_inicial": "99999999"}):
+            self.cerrar(**malo)
+        self.assertFalse(Cierre.objects.exists())
+        self.assertEqual(Venta.objects.filter(cierre__isnull=True).count(), 1)
+
+    def test_avisa_si_hay_ventas_de_dias_anteriores_sin_cerrar(self):
+        self.vender()
+        Venta.objects.update(fecha=timezone.now() - timedelta(days=3))
+        self.assertTrue(self.client.get("/cierre/").context["atrasadas"])
+        self.assertContains(self.client.get("/cierre/"), "ventas de días anteriores")
+
+    def test_ventas_antiguas_sin_metodo_se_muestran_aparte(self):
+        Venta.objects.create(total=4000, neto=3361, iva=639)
+        self.assertIn("", [m["clave"] for m in self.client.get("/cierre/").context["metodos"]])
+        self.cerrar()
+        self.assertEqual(Cierre.objects.get().total, 4000)
+
+    def test_las_ventas_siguen_funcionando_tras_cerrar(self):
+        self.vender(); self.cerrar()
+        self.assertEqual(self.client.get("/historial/").context["n"], 1)
+        self.assertEqual(self.client.get("/boleta/1/").status_code, 200)
+
+
 class ImportarTests(TestCase):
     def test_importa_desde_pos_db(self):
         with tempfile.TemporaryDirectory() as d:
@@ -500,3 +777,97 @@ class ImportarTests(TestCase):
         it = m.items.get()                                   # el componente inexistente se omite
         self.assertEqual((it.producto_id, it.variante, it.cantidad), (p.id, True, 2))
         self.assertEqual(Config.actual().nombre_negocio, "Dragón Rojo")
+
+
+class SeguridadYNavegacionTests(TestCase):
+    """Etapa 6: todo exige sesión, los trabajadores no entran a lo administrativo, y no hay enlaces muertos."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True, first_name="Jefe")
+        cls.mozo = User.objects.create_user("mozo", password="x", first_name="Mozo")
+        cat = Categoria.objects.create(nombre="Platos")
+        cls.prod = Producto.objects.create(codigo="A1", nombre="Arroz", precio=3000, categoria=cat)
+        cls.venta = Venta.objects.create(neto=2521, iva=479, total=3000, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=cls.venta, nombre="Arroz", precio=3000, cantidad=1)
+        cls.menu = Menu.objects.create(nombre="Combo")
+        cls.cierre = Cierre.objects.create(usuario=cls.jefe, desde=timezone.now(), hasta=timezone.now(), n_ventas=0,
+                                           total=0, descuentos=0, por_metodo={}, fondo_inicial=0,
+                                           efectivo_esperado=0, efectivo_contado=0)
+
+    def rutas(self):
+        return [
+            "/", "/panel/", "/venta/", "/historial/", f"/boleta/{self.venta.pk}/",
+            "/productos/", "/productos/nuevo/", f"/productos/{self.prod.pk}/editar/",
+            "/categorias/", "/categorias/nueva/", "/menus/", "/menus/nuevo/", f"/menus/{self.menu.pk}/editar/",
+            "/usuarios/", "/usuarios/nuevo/", f"/usuarios/{self.mozo.pk}/editar/",
+            "/estadisticas/", "/cierre/", f"/cierre/{self.cierre.pk}/", "/configuracion/",
+        ]
+
+    def test_sin_sesion_todo_redirige_al_login(self):
+        for ruta in self.rutas():
+            r = self.client.get(ruta)
+            self.assertEqual(r.status_code, 302, ruta)
+            self.assertTrue(r["Location"].startswith("/login/"), ruta)
+
+    def test_post_sin_sesion_no_hace_nada(self):
+        for ruta in ("/venta/crear/", f"/productos/{self.prod.pk}/eliminar/", f"/usuarios/{self.mozo.pk}/estado/", "/cierre/cerrar/"):
+            self.assertEqual(self.client.post(ruta, {}).status_code, 302, ruta)
+        self.assertTrue(Producto.objects.filter(pk=self.prod.pk).exists())
+        self.assertEqual(Cierre.objects.count(), 1)
+
+    def test_trabajador_solo_entra_a_venta_e_historial(self):
+        self.client.login(username="mozo", password="x")
+        libres = {"/", "/venta/", "/historial/", f"/boleta/{self.venta.pk}/"}
+        for ruta in self.rutas():
+            esperado = (200, 302) if ruta in libres else (403,)
+            self.assertIn(self.client.get(ruta).status_code, esperado, ruta)
+        self.assertEqual(self.client.post(f"/productos/{self.prod.pk}/eliminar/").status_code, 403)
+        self.assertEqual(self.client.post("/cierre/cerrar/").status_code, 403)
+        self.assertEqual(self.client.get("/admin/").status_code, 302)
+
+    def test_administrador_abre_todas_las_secciones(self):
+        self.client.login(username="jefe", password="x")
+        for ruta in self.rutas():
+            if ruta == "/":
+                self.assertEqual(self.client.get(ruta).status_code, 302)
+            else:
+                self.assertEqual(self.client.get(ruta).status_code, 200, ruta)
+
+    def test_no_hay_enlaces_muertos_en_el_menu(self):
+        self.client.login(username="jefe", password="x")
+        import re
+        for ruta in ("/panel/", "/venta/", "/historial/"):
+            html = self.client.get(ruta).content.decode()
+            for href in set(re.findall(r'<a [^>]*href="(/[^"#?]*)"', html)):
+                if href.startswith(("/logout", "/admin")):
+                    continue
+                self.assertIn(self.client.get(href).status_code, (200, 302), f"{ruta} -> {href}")
+
+    def test_csrf_se_exige(self):
+        from django.test import Client
+        c = Client(enforce_csrf_checks=True)
+        c.login(username="jefe", password="x")
+        self.assertEqual(c.post("/cierre/cerrar/", {}).status_code, 403)
+        self.assertEqual(c.post(f"/productos/{self.prod.pk}/eliminar/").status_code, 403)
+
+    def test_paginas_de_error_propias(self):
+        self.client.login(username="mozo", password="x")
+        r = self.client.get("/panel/")
+        self.assertContains(r, "solo para administradores", status_code=403)
+        r = self.client.get("/no-existe/")
+        self.assertContains(r, "Página no encontrada", status_code=404)
+        self.assertEqual(self.client.get("/boleta/99999/").status_code, 404)
+
+    def test_texto_de_usuario_se_escapa(self):
+        self.client.login(username="jefe", password="x")
+        Producto.objects.create(codigo="X9", nombre="<script>alert(1)</script>", precio=100, categoria=self.prod.categoria)
+        for ruta in ("/venta/", "/productos/"):
+            self.assertNotContains(self.client.get(ruta), "<script>alert(1)</script>")
+
+    def test_precio_del_navegador_se_ignora(self):
+        self.client.login(username="mozo", password="x")
+        r = self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
+                                                          "metodo_pago": "efectivo"}), content_type="application/json")
+        v = Venta.objects.order_by("-pk").first()
+        self.assertEqual(v.total, 3000, r.content)

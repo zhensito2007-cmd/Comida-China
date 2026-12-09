@@ -1,0 +1,22 @@
+{% extends "caja/base.html" %}
+{% block title %}Configuración{% endblock %}
+{% block content %}
+<div class="cabecera"><div><h1>Configuración del negocio</h1><p>Estos datos aparecen automáticamente en los comprobantes.</p></div></div>
+<form method="post" style="max-width:760px">{% csrf_token %}
+  {% if form.non_field_errors %}<div class="alerta">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  <section class="tarjeta" style="margin-bottom:16px"><h2>Datos del establecimiento</h2>
+    {% for c in form %}{% if c.name in "nombre_negocio nombre_jefe rut direccion telefono contacto mensaje_final" %}
+    <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% endif %}</div>{% endif %}{% endfor %}
+  </section>
+  <section class="tarjeta" style="margin-bottom:16px"><h2>Impuesto y papel</h2>
+    {% for c in form %}{% if c.name == "iva_pct" or c.name == "papel" %}
+    <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% endif %}</div>{% endif %}{% endfor %}
+  </section>
+  <section class="tarjeta" style="margin-bottom:16px"><h2>Impresora térmica USB (opcional)</h2>
+    <p class="ayuda" style="margin-top:0">Solo funciona si el sistema corre en el computador al que está conectada la impresora.</p>
+    {% for c in form %}{% if c.name == "imp_vid" or c.name == "imp_pid" %}
+    <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% endif %}</div>{% endif %}{% endfor %}
+  </section>
+  <button class="btn btn-primario btn-grande">Guardar configuración</button>
+</form>
+{% endblock %}

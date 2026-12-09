@@ -1,0 +1,43 @@
+{% extends "caja/base.html" %}
+{% load formato %}
+{% block title %}Estadísticas y reportes{% endblock %}
+{% block content %}
+<div class="cabecera"><div><h1>Estadísticas y reportes</h1><p>Calculado con las ventas registradas en el período elegido.</p></div></div>
+<form method="get" class="filtros">
+  <label class="ayuda" style="align-self:center">Desde</label><input type="date" name="desde" value="{{ desde|date:'Y-m-d' }}" style="width:auto">
+  <label class="ayuda" style="align-self:center">Hasta</label><input type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}" style="width:auto">
+  <select name="agrupar" aria-label="Agrupar por" style="width:auto">
+    <option value="dia" {% if agrupar == "dia" %}selected{% endif %}>Por día</option>
+    <option value="semana" {% if agrupar == "semana" %}selected{% endif %}>Por semana</option>
+    <option value="mes" {% if agrupar == "mes" %}selected{% endif %}>Por mes</option></select>
+  <button class="btn btn-secundario">Ver</button>
+</form>
+<div class="grid-tarjetas">
+  <div class="tarjeta dato"><small>Ingresos del período</small><b>{{ resumen.total|peso }}</b></div>
+  <div class="tarjeta dato"><small>Ventas realizadas</small><b>{{ resumen.n }}</b></div>
+  <div class="tarjeta dato"><small>Venta promedio</small><b>{{ resumen.promedio|peso }}</b></div>
+  <div class="tarjeta dato"><small>Descuentos entregados</small><b>{{ resumen.descuentos|peso }}</b></div>
+</div>
+{% if resumen.n %}
+<section class="tarjeta" style="margin-bottom:18px"><h2>Ingresos {% if agrupar == "dia" %}por día{% elif agrupar == "semana" %}por semana{% else %}por mes{% endif %}</h2>
+  <div class="barras" style="height:170px">{% for f in serie %}<div title="{{ f.periodo|date:'d-m-Y' }}: {{ f.total|peso }} ({{ f.n }} ventas)"><i style="height:{{ f.pct }}%"></i>
+    {% if serie|length <= 16 %}{% if agrupar == "mes" %}{{ f.periodo|date:"M y" }}{% else %}{{ f.periodo|date:"d/m" }}{% endif %}{% endif %}</div>{% endfor %}</div>
+</section>
+<div class="dos-col" style="margin-bottom:18px">
+  <section class="tarjeta top"><h2>Productos más vendidos</h2>
+    {% if productos %}<ul>{% for p in productos %}<li><div class="linea"><span>{{ p.nombre }}</span><b>{{ p.c }} <span class="ayuda" style="font-weight:400">· {{ p.t|peso }}</span></b></div><div class="tira"><i style="width:{{ p.pct }}%"></i></div></li>{% endfor %}</ul>
+    {% else %}<div class="vacio">Sin productos vendidos sueltos en este período.</div>{% endif %}</section>
+  <section class="tarjeta top"><h2>Menús más vendidos</h2>
+    {% if menus %}<ul>{% for p in menus %}<li><div class="linea"><span>{{ p.nombre }}</span><b>{{ p.c }} <span class="ayuda" style="font-weight:400">· {{ p.t|peso }}</span></b></div><div class="tira"><i style="width:{{ p.pct }}%"></i></div></li>{% endfor %}</ul>
+    {% else %}<div class="vacio">No se vendieron menús en este período.</div>{% endif %}</section>
+</div>
+<div class="dos-col">
+  <section class="tarjeta tabla-caja"><h2 style="padding:18px 18px 0">Métodos de pago</h2>
+    <table class="tabla"><thead><tr><th>Método</th><th class="der">Ventas</th><th class="der">Total</th><th class="der">%</th></tr></thead><tbody>
+    {% for m in metodos %}<tr><td>{{ m.nombre }}</td><td class="der">{{ m.n }}</td><td class="der">{{ m.total|peso }}</td><td class="der">{{ m.pct }}%</td></tr>{% endfor %}</tbody></table></section>
+  <section class="tarjeta tabla-caja"><h2 style="padding:18px 18px 0">Detalle {% if agrupar == "dia" %}diario{% elif agrupar == "semana" %}semanal{% else %}mensual{% endif %}</h2>
+    <div style="max-height:340px;overflow:auto"><table class="tabla"><thead><tr><th>{% if agrupar == "semana" %}Semana desde{% elif agrupar == "mes" %}Mes{% else %}Día{% endif %}</th><th class="der">Ventas</th><th class="der">Total</th><th class="der">Acumulado</th></tr></thead><tbody>
+    {% for f in serie %}<tr><td>{% if agrupar == "mes" %}{{ f.periodo|date:"F Y"|capfirst }}{% else %}{{ f.periodo|date:"d-m-Y" }}{% endif %}</td><td class="der">{{ f.n }}</td><td class="der">{{ f.total|peso }}</td><td class="der">{{ f.acumulado|peso }}</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+{% else %}<div class="tarjeta vacio">No hay ventas entre el {{ desde|date:"d-m-Y" }} y el {{ hasta|date:"d-m-Y" }}.</div>{% endif %}
+{% endblock %}
