@@ -14,6 +14,15 @@ class Command(BaseCommand):
     def handle(self, *args, ruta, **opts):
         try:
             db = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+        except sqlite3.Error as e:
+            raise CommandError(f"No pude leer {ruta}: {e}")
+        try:
+            self._importar(db, ruta)
+        finally:
+            db.close()      # en Windows el archivo queda bloqueado mientras la conexión siga abierta
+
+    def _importar(self, db, ruta):
+        try:
             db.row_factory = sqlite3.Row
             filas = db.execute("SELECT * FROM productos").fetchall()
         except sqlite3.Error as e:
