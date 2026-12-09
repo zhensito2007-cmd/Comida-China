@@ -63,6 +63,10 @@ class Producto(models.Model):
         return f"{self.codigo} - {self.nombre}"
 
 
+METODOS_PAGO = [("efectivo", "Efectivo"), ("debito", "Tarjeta de débito"),
+                ("credito", "Tarjeta de crédito"), ("transferencia", "Transferencia")]
+
+
 class Venta(models.Model):
     """Un pedido = una boleta."""
     fecha = models.DateTimeField(auto_now_add=True)
@@ -70,12 +74,26 @@ class Venta(models.Model):
     iva = models.PositiveIntegerField(default=0)
     total = models.PositiveIntegerField(default=0)
     nota = models.CharField("Nota del pedido (mesa, nombre, para llevar...)", max_length=120, blank=True)
+    descuento = models.PositiveIntegerField(default=0)   # en pesos; el total ya viene con el descuento aplicado
+    metodo_pago = models.CharField(max_length=15, choices=METODOS_PAGO, blank=True)   # vacío = venta anterior sin registro
 
     class Meta:
         ordering = ["-id"]
 
     def __str__(self):
-        return f"Boleta #{self.pk}"
+        return f"Venta #{self.pk}"
+
+    @property
+    def subtotal_bruto(self):
+        return self.total + self.descuento
+
+    @property
+    def metodo_nombre(self):
+        return self.get_metodo_pago_display() or "Sin registrar"
+
+    @property
+    def resumen(self):
+        return ", ".join(f"{d.cantidad} × {d.nombre}" for d in self.detalles.all())
 
 
 class DetalleVenta(models.Model):

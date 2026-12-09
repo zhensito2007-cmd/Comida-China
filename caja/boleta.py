@@ -24,6 +24,7 @@ def _centrar(texto, w):
 
 
 def texto_boleta(venta, config):
+    """Comprobante INTERNO de venta (no es una boleta electrónica tributaria)."""
     w = config.columnas
     L = _centrar(config.nombre_negocio, w)
     if config.nombre_jefe:
@@ -35,7 +36,7 @@ def texto_boleta(venta, config):
     if config.telefono:
         L += _centrar("Tel: " + config.telefono, w)
     fecha = timezone.localtime(venta.fecha).strftime("%d-%m-%Y %H:%M")
-    L += ["-" * w] + _centrar(f"Boleta #{venta.pk}", w) + _centrar(fecha, w)
+    L += ["-" * w] + _centrar(f"COMPROBANTE DE VENTA N° {venta.pk}", w) + _centrar(fecha, w)
     if venta.nota:
         L += _centrar(venta.nota, w)
     L.append("-" * w)
@@ -48,14 +49,19 @@ def texto_boleta(venta, config):
             L += textwrap.wrap(texto, w, initial_indent="    - ", subsequent_indent="      ")
     L.append("-" * w)
 
-    def linea(etiqueta, valor):
-        der = f"${fmt(valor)}"
+    def linea(etiqueta, valor, signo=""):
+        der = f"{signo}${fmt(valor)}"
         return etiqueta + der.rjust(max(1, w - len(etiqueta)))
 
+    if venta.descuento:
+        L += [linea("Subtotal", venta.subtotal_bruto), linea("Descuento", venta.descuento, "-")]
     if venta.iva > 0:
         pct = f"{config.iva_pct:f}".rstrip("0").rstrip(".")
-        L += [linea("Neto", venta.neto), linea(f"IVA {pct}%", venta.iva)]
-    L.append(linea("TOTAL", venta.total))
+        L += [linea("Neto", venta.neto), linea(f"IVA {pct}% incluido", venta.iva)]
+    L.append(linea("TOTAL PAGADO", venta.total))
+    if venta.metodo_pago:
+        L.append(f"Pago: {venta.metodo_nombre}")
     if config.mensaje_final:
         L += [""] + _centrar(config.mensaje_final, w)
+    L += [""] + _centrar("Comprobante interno de venta.", w) + _centrar("No es boleta tributaria.", w)
     return "\n".join(L)

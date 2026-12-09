@@ -3,6 +3,7 @@ from functools import wraps
 from datetime import datetime, timedelta
 
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -18,7 +19,7 @@ from django.views.decorators.http import require_POST
 from .forms import CategoriaForm, MenuForm, ProductoForm, parsear_componentes
 from .boleta import calcular_totales, texto_boleta
 from .impresion import ErrorImpresora, imprimir
-from .models import Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
+from .models import METODOS_PAGO, Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
 
 def admin_requerido(vista):
@@ -136,6 +137,31 @@ def _armar_lineas(items):
     return lineas
 
 
+def _calcular_descuento(subtotal, desc):
+    """desc: {"tipo": "monto" | "porcentaje", "valor": n}. Devuelve el monto en pesos."""
+    if not desc:
+        return 0
+    try:
+        tipo, valor = desc.get("tipo"), int(desc.get("valor") or 0)
+    except (AttributeError, TypeError, ValueError):
+        raise PedidoInvalido("Descuento inválido")
+    if valor < 0:
+        raise PedidoInvalido("El descuento no puede ser negativo")
+    if valor == 0:
+        return 0
+    if tipo == "porcentaje":
+        if valor > 100:
+            raise PedidoInvalido("El porcentaje de descuento debe estar entre 0 y 100")
+        monto = (subtotal * valor + 50) // 100       # redondeo hacia arriba en .5, igual que el navegador
+    elif tipo == "monto":
+        monto = valor
+    else:
+        raise PedidoInvalido("Descuento inválido")
+    if monto >= subtotal:
+        raise PedidoInvalido("El descuento no puede ser igual o mayor al total del pedido")
+    return monto
+
+
 @login_required
 @require_POST
 def crear_venta(request):
@@ -143,6 +169,11 @@ def crear_venta(request):
         datos = json.loads(request.body)
         lineas = _armar_lineas(datos.get("items"))
         nota = str(datos.get("nota", ""))[:120]
+        metodo = datos.get("metodo_pago")
+        if metodo not in dict(METODOS_PAGO):
+            raise PedidoInvalido("Elige el método de pago")
+        subtotal = sum(precio * cant for _, precio, cant, _, _ in lineas)
+        descuento = _calcular_descuento(subtotal, datos.get("descuento"))
     except (ValueError, AttributeError):
         return JsonResponse({"error": "Pedido inválido"}, status=400)
     except PedidoInvalido as e:
@@ -150,13 +181,11 @@ def crear_venta(request):
 
     config = Config.actual()
     with transaction.atomic():
-        v = Venta.objects.create(nota=nota)
-        total = 0
+        v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento)
         for nombre, precio, cant, menu, contenido in lineas:
             DetalleVenta.objects.create(venta=v, nombre=nombre, precio=precio, cantidad=cant, menu=menu,
                                         contenido=contenido, codigo="")
-            total += precio * cant
-        v.neto, v.iva, v.total = calcular_totales(total, config.iva_pct)
+        v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct)
         v.save()
     return JsonResponse({"url": f"/boleta/{v.pk}/?auto=1"})
 
@@ -185,16 +214,34 @@ def imprimir_usb(request, pk):
     return redirect("boleta", pk=pk)
 
 
+def _fecha(texto, defecto):
+    try:
+        return datetime.strptime(texto, "%Y-%m-%d").date()
+    except ValueError:
+        return defecto
+
+
 @login_required
 def historial(request):
-    try:
-        dia = datetime.strptime(request.GET.get("fecha", ""), "%Y-%m-%d").date()
-    except ValueError:
-        dia = timezone.localdate()
-    lista = Venta.objects.filter(fecha__date=dia)
-    resumen = lista.aggregate(n=Count("id"), total=Sum("total"))
+    hoy = timezone.localdate()
+    folio = request.GET.get("folio", "").strip().lstrip("#")
+    desde, hasta = _fecha(request.GET.get("desde", ""), hoy), _fecha(request.GET.get("hasta", ""), hoy)
+    if desde > hasta:
+        desde, hasta = hasta, desde
+    lista = Venta.objects.prefetch_related("detalles")
+    if folio.isdigit():
+        lista = lista.filter(pk=int(folio))
+    else:
+        folio = ""
+        lista = lista.filter(fecha__date__gte=desde, fecha__date__lte=hasta)
+    resumen = lista.aggregate(n=Count("id"), total=Sum("total"), descuentos=Sum("descuento"))
+    pagina = Paginator(lista, 25).get_page(request.GET.get("pagina"))
+    parametros = request.GET.copy()
+    parametros.pop("pagina", None)
     return render(request, "caja/ventas.html", {
-        "ventas": lista, "dia": dia, "n": resumen["n"] or 0, "total": resumen["total"] or 0,
+        "pagina": pagina, "folio": folio, "desde": desde, "hasta": hasta, "n": resumen["n"] or 0,
+        "total": resumen["total"] or 0, "descuentos": resumen["descuentos"] or 0,
+        "parametros": parametros.urlencode(),
     })
 
 

@@ -120,3 +120,4 @@ input[type=text],input[type=password],input[type=date],input[type=number],select
 .editor-menu{display:grid;grid-template-columns:320px minmax(0,1fr);gap:18px;align-items:start}
 @media (max-width:900px){.editor-menu{grid-template-columns:1fr}}
 .comp-fila select{min-width:0}
+.paginas{display:flex;gap:12px;justify-content:center;align-items:center;margin-top:14px}

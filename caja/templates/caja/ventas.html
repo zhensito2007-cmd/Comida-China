@@ -3,13 +3,31 @@
 {% block title %}Boletas e historial{% endblock %}
 {% block content %}
 <div class="cabecera">
-  <div><h1>Boletas e historial</h1><p>{{ dia|date:"d-m-Y" }}: {{ n }} ventas, total {{ total|peso }}</p></div>
-  <form method="get" style="display:flex;gap:8px"><input type="date" name="fecha" value="{{ dia|date:'Y-m-d' }}"><button class="btn btn-secundario">Ver</button></form>
+  <div><h1>Boletas e historial</h1>
+    <p>{{ n }} venta{{ n|pluralize }} · total {{ total|peso }}{% if descuentos %} · descuentos {{ descuentos|peso }}{% endif %}</p></div>
 </div>
-<div class="tarjeta tabla-caja"><table class="tabla">
-  <thead><tr><th>N°</th><th>Hora</th><th>Nota</th><th class="der">Total</th><th></th></tr></thead><tbody>
-  {% for v in ventas %}<tr><td>#{{ v.pk }}</td><td>{{ v.fecha|time:"H:i" }}</td><td>{{ v.nota }}</td><td class="der">{{ v.total|peso }}</td>
-    <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'boleta' v.pk %}"><svg class="ic" style="width:16px;height:16px"><use href="#i-imprimir"/></svg>Ver / reimprimir</a></td></tr>
-  {% empty %}<tr><td colspan="5" class="vacio">Sin ventas este día.</td></tr>{% endfor %}
-  </tbody></table></div>
+<form method="get" class="filtros">
+  <input type="text" name="folio" value="{{ folio }}" placeholder="N° de venta (folio)" inputmode="numeric" aria-label="Número de venta" style="max-width:190px;flex:0 1 190px">
+  <label class="ayuda" style="align-self:center">Desde</label><input type="date" name="desde" value="{{ desde|date:'Y-m-d' }}" style="width:auto">
+  <label class="ayuda" style="align-self:center">Hasta</label><input type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}" style="width:auto">
+  <button class="btn btn-secundario">Buscar</button>
+  {% if folio %}<span class="ayuda" style="align-self:center">Buscando el folio {{ folio }} en todas las fechas.</span>{% endif %}
+</form>
+<div class="tarjeta tabla-caja"><table class="tabla apilable">
+  <thead><tr><th>N°</th><th>Fecha y hora</th><th>Productos y menús</th><th>Pago</th><th class="der">Descuento</th><th class="der">Total</th><th></th></tr></thead><tbody>
+  {% for v in pagina %}<tr>
+    <td><b>#{{ v.pk }}</b></td><td>{{ v.fecha|date:"d-m-Y H:i" }}</td>
+    <td>{{ v.resumen|truncatechars:80 }}{% if v.nota %}<div class="ayuda">{{ v.nota }}</div>{% endif %}</td>
+    <td>{{ v.metodo_nombre }}</td><td class="der">{% if v.descuento %}-{{ v.descuento|peso }}{% else %}—{% endif %}</td>
+    <td class="der"><b>{{ v.total|peso }}</b></td>
+    <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'boleta' v.pk %}">Ver detalle</a></td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="vacio">No hay ventas con esos filtros.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if pagina.paginator.num_pages > 1 %}
+<div class="paginas">
+  {% if pagina.has_previous %}<a class="btn btn-secundario btn-chico" href="?{{ parametros }}&pagina={{ pagina.previous_page_number }}">← Anterior</a>{% endif %}
+  <span class="ayuda">Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+  {% if pagina.has_next %}<a class="btn btn-secundario btn-chico" href="?{{ parametros }}&pagina={{ pagina.next_page_number }}">Siguiente →</a>{% endif %}
+</div>{% endif %}
 {% endblock %}

@@ -15,8 +15,17 @@ La base de datos `pos.db` se crea sola la primera vez (con productos de ejemplo)
 
 ## Versión web (Django) — en desarrollo
 
-Rama `django-base`. Misma idea del POS, pero como página: se usa desde el navegador del
-computador de la caja (o desde un celular/tablet en la misma red) y cada pedido genera su boleta.
+Misma idea del POS, pero como página: se usa desde el navegador del computador de la caja
+(o desde un celular/tablet en la misma red).
+
+**Secciones**
+- *Panel principal*: ventas del día, ingresos, más vendidos y últimos 7 días.
+- *Nueva venta*: búsqueda, categorías, menús, descuento (monto o %), método de pago, vuelto y comprobante.
+- *Boletas e historial*: búsqueda por folio y fechas, detalle completo y reimpresión.
+- *Productos*, *Categorías* y *Menús y combos* (solo administradores): se administran desde el sistema.
+  El precio de un menú se calcula con los precios actuales de sus productos.
+
+El comprobante es un **documento interno de venta**; no es una boleta electrónica válida ante el SII.
 
 Primera vez:
 
@@ -25,12 +34,13 @@ pip install -r requirements-web.txt
 python manage.py migrate
 python manage.py createsuperuser          # usuario y clave para entrar
 python manage.py cargar_ejemplo           # productos de ejemplo
-# o, para traer tus productos y datos del negocio del programa de escritorio:
+# o, para traer productos, menús y datos del negocio del programa de escritorio:
 python manage.py importar_pos_db ruta\a\pos.db
 python manage.py runserver
 ```
 
-Abre http://localhost:8000. Productos, categorías y datos del negocio se editan en `/admin/`.
+Abre http://localhost:8000. Los datos del negocio y la impresora se editan por ahora en `/admin/`.
+Para que un trabajador (sin acceso a administración) solo venda, crea su usuario en `/admin/` sin marcar «Staff».
 En Windows también puedes usar `iniciar_web.bat`.
 
 **Impresión de la boleta**
