@@ -3,6 +3,7 @@ from datetime import timedelta
 import os
 import sqlite3
 import tempfile
+from django.conf import settings
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -871,3 +872,46 @@ class SeguridadYNavegacionTests(TestCase):
                                                           "metodo_pago": "efectivo"}), content_type="application/json")
         v = Venta.objects.order_by("-pk").first()
         self.assertEqual(v.total, 3000, r.content)
+
+
+class ArranqueSeguroTests(TestCase):
+    """T1: configuración de arranque en el local (se prueba en un proceso aparte con otro entorno)."""
+
+    def ajustes(self, **env):
+        import subprocess, sys
+        base = {k: v for k, v in os.environ.items() if k not in ("DEBUG", "SECRET_KEY", "ALLOWED_HOSTS", "SECRET_KEY_FILE")}
+        r = subprocess.run([sys.executable, "-c",
+                            "from config import settings as s; print(s.SECRET_KEY); print(','.join(s.ALLOWED_HOSTS)); print(s.DEBUG)"],
+                           env={**base, "DJANGO_SETTINGS_MODULE": "config.settings", **env}, capture_output=True, text=True,
+                           cwd=str(settings.BASE_DIR))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split("\n")
+
+    def test_produccion_crea_clave_propia_y_la_reutiliza(self):
+        with tempfile.TemporaryDirectory() as d:
+            archivo = os.path.join(d, "clave")
+            clave1 = self.ajustes(DEBUG="0", SECRET_KEY_FILE=archivo)[0]
+            clave2 = self.ajustes(DEBUG="0", SECRET_KEY_FILE=archivo)[0]
+            self.assertGreaterEqual(len(clave1), 50)
+            self.assertNotIn("dev-solo", clave1)
+            self.assertEqual(clave1, clave2)
+            self.assertEqual(open(archivo).read().strip(), clave1)
+
+    def test_la_variable_de_entorno_manda_sobre_el_archivo(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.ajustes(DEBUG="0", SECRET_KEY="mia", SECRET_KEY_FILE=os.path.join(d, "k"))[0], "mia")
+            self.assertFalse(os.path.exists(os.path.join(d, "k")))
+
+    def test_hosts_nunca_es_comodin_y_incluye_localhost(self):
+        hosts = self.ajustes(DEBUG="0", SECRET_KEY="x")[1].split(",")
+        self.assertNotIn("*", hosts)
+        self.assertIn("localhost", hosts)
+        self.assertIn("127.0.0.1", hosts)
+
+    def test_hosts_del_entorno_reemplazan_la_deteccion(self):
+        self.assertEqual(self.ajustes(DEBUG="0", SECRET_KEY="x", ALLOWED_HOSTS="caja.local, 192.168.1.5")[1],
+                         "caja.local,192.168.1.5")
+
+    def test_host_desconocido_es_rechazado(self):
+        with self.settings(ALLOWED_HOSTS=["localhost"]):
+            self.assertEqual(self.client.get("/login/", HTTP_HOST="malo.example.com").status_code, 400)

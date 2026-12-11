@@ -1,10 +1,16 @@
 @echo off
-REM Versión web (Django). Primera vez: se crea el entorno y la base de datos.
+REM Versión web (Django) para el local. Primera vez: se crea el entorno y la base de datos.
 cd /d %~dp0
 if not exist .venv python -m venv .venv
 call .venv\Scripts\activate
 pip install -q -r requirements-web.txt
+REM Modo producción: sin pantallas de error técnicas. La clave secreta se crea sola en .secret_key
+set DEBUG=0
 python manage.py migrate
-REM Permite entrar desde otros aparatos de la red del local (celular, tablet)
-set ALLOWED_HOSTS=*
-python manage.py runserver 0.0.0.0:8000
+python manage.py collectstatic --noinput -v 0
+echo.
+echo Para entrar desde otros aparatos de la red del local usa una de estas direcciones (puerto 8000):
+ipconfig | findstr /i "IPv4"
+echo Si Windows pregunta por el Firewall, permite solo la red PRIVADA.
+echo.
+python manage.py runserver 0.0.0.0:8000 --noreload
