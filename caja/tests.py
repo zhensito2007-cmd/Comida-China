@@ -13,7 +13,7 @@ from django.utils import timezone
 from . import reportes
 from .boleta import calcular_totales, fmt, texto_boleta
 from .forms import motivo_bloqueo
-from .models import Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
+from .models import BloqueoLogin, Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
 
 def _json(datos):
@@ -1463,3 +1463,77 @@ class VentasProtegidasTests(TestCase):
         p = Producto.objects.create(codigo="X", nombre="Algo", precio=100)
         self.assertEqual(self.client.get(f"/admin/caja/producto/{p.pk}/change/").status_code, 200)
         self.assertEqual(self.client.get("/admin/caja/categoria/").status_code, 200)
+
+
+class LoginSeguroTests(TestCase):
+    """T9: 5 fallos seguidos bloquean 5 minutos; el bloqueo vive en la base de datos (sobrevive a reinicios)."""
+
+    def setUp(self):
+        self.u = User.objects.create_user("ana", password="Clave-correcta-1", first_name="Ana")
+
+    def entrar(self, usuario="ana", clave="mala", ip="10.0.0.1", client=None):
+        return (client or self.client_class()).post("/login/", {"username": usuario, "password": clave}, REMOTE_ADDR=ip)
+
+    def test_cinco_fallos_bloquean_aunque_luego_la_clave_sea_correcta(self):
+        for _ in range(4):
+            self.assertEqual(self.entrar().status_code, 200)
+        r = self.entrar()                                   # el quinto fallo activa el bloqueo
+        self.assertContains(r, "Demasiados intentos", status_code=429)
+        c = self.client_class()
+        r = self.entrar(clave="Clave-correcta-1", client=c)
+        self.assertContains(r, "Demasiados intentos", status_code=429)
+        self.assertNotIn("_auth_user_id", c.session)        # no se inició sesión
+
+    def test_el_bloqueo_esta_en_la_base_de_datos_y_dura_5_minutos(self):
+        for _ in range(5):
+            self.entrar()
+        b = BloqueoLogin.objects.get(clave="ana|10.0.0.1")
+        espera = (b.bloqueado_hasta - timezone.now()).total_seconds()
+        self.assertTrue(240 < espera <= 300, espera)
+        # «Reinicio»: otro cliente y ningún estado en memoria: sigue bloqueado
+        self.assertEqual(self.entrar(clave="Clave-correcta-1", client=self.client_class()).status_code, 429)
+
+    def test_pasado_el_bloqueo_se_puede_entrar_y_se_limpia(self):
+        for _ in range(5):
+            self.entrar()
+        BloqueoLogin.objects.update(bloqueado_hasta=timezone.now() - timedelta(seconds=1))
+        r = self.entrar(clave="Clave-correcta-1")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(BloqueoLogin.objects.count(), 0)
+
+    def test_un_acierto_reinicia_la_cuenta(self):
+        for _ in range(4):
+            self.entrar()
+        self.assertEqual(self.entrar(clave="Clave-correcta-1").status_code, 302)
+        for _ in range(4):
+            self.assertEqual(self.entrar().status_code, 200)      # vuelve a empezar: aún sin bloqueo
+
+    def test_fallos_antiguos_no_cuentan(self):
+        for _ in range(4):
+            self.entrar()
+        BloqueoLogin.objects.update(ultimo_fallo=timezone.now() - timedelta(minutes=20))
+        self.assertEqual(self.entrar().status_code, 200)
+        self.assertEqual(BloqueoLogin.objects.get().fallos, 1)
+
+    def test_el_bloqueo_es_por_usuario_y_equipo(self):
+        for _ in range(5):
+            self.entrar()
+        self.assertEqual(self.entrar(ip="10.0.0.2", clave="Clave-correcta-1").status_code, 302)   # otro equipo entra
+        User.objects.create_user("beto", password="Clave-correcta-2")
+        self.assertEqual(self.entrar("beto", "Clave-correcta-2").status_code, 302)               # otro usuario, mismo equipo
+        self.assertEqual(self.entrar("ANA ", "x").status_code, 429)                                 # mayúsculas/espacios: igual clave
+
+    def test_usuario_inexistente_se_trata_igual(self):
+        for _ in range(4):
+            r = self.entrar("fantasma")
+            self.assertContains(r, "Usuario o contraseña incorrectos")
+        self.assertContains(self.entrar("fantasma"), "Demasiados intentos", status_code=429)
+
+    def test_el_administrador_de_django_usa_el_mismo_login(self):
+        r = self.client.get("/admin/login/?next=/admin/")
+        self.assertRedirects(r, "/login/?next=/admin/", fetch_redirect_response=False)
+
+    def test_la_sesion_dura_12_horas(self):
+        self.assertEqual(settings.SESSION_COOKIE_AGE, 12 * 3600)
+        r = self.entrar(clave="Clave-correcta-1")
+        self.assertEqual(r.cookies["sessionid"]["max-age"], 12 * 3600)

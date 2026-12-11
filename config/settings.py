@@ -170,6 +170,8 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# La sesión dura un turno (12 h por defecto). Cambiar con la variable de entorno SESSION_HORAS.
+SESSION_COOKIE_AGE = int(float(os.environ.get("SESSION_HORAS", "12")) * 3600)
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SECURE_CONTENT_TYPE_NOSNIFF = True

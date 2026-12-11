@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.utils.functional import cached_property
 
 
@@ -243,3 +244,15 @@ class Cierre(models.Model):
     @property
     def diferencia(self):
         return None if self.efectivo_contado is None else self.efectivo_contado - self.efectivo_esperado
+
+
+class BloqueoLogin(models.Model):
+    """Intentos fallidos de inicio de sesión por usuario+equipo. Se guarda en la base de datos para que el
+    bloqueo siga vigente aunque se reinicie el servidor."""
+    clave = models.CharField(max_length=200, unique=True)      # «usuario|IP»
+    fallos = models.PositiveIntegerField(default=0)
+    ultimo_fallo = models.DateTimeField(default=timezone.now)
+    bloqueado_hasta = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return self.clave
