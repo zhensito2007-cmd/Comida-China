@@ -7,7 +7,7 @@ from django.conf import settings
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from . import reportes
@@ -1065,3 +1065,39 @@ class RespaldosWebTests(TestCase):
             r = self.client.post("/cierre/cerrar/", {"fondo_inicial": 0}, follow=True)
         self.assertContains(r, "no se pudo crear el respaldo")
         self.assertEqual(Cierre.objects.count(), 2)
+
+
+class MigracionAnulacionTests(TestCase):
+    def test_vigentes_excluye_anuladas(self):
+        u = User.objects.create_user("j", password="x", is_staff=True)
+        a = Venta.objects.create(total=100)
+        b = Venta.objects.create(total=200, anulada_en=timezone.now(), anulada_por=u, motivo_anulacion="error")
+        self.assertEqual(list(Venta.objects.vigentes()), [a])
+        self.assertTrue(b.anulada and not a.anulada)
+
+    def test_token_es_unico_pero_varias_ventas_pueden_no_tenerlo(self):
+        from django.db import IntegrityError, transaction
+        Venta.objects.create(total=1)
+        Venta.objects.create(total=2)                         # sin token (ventas antiguas): permitido
+        Venta.objects.create(total=3, token="abc")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Venta.objects.create(total=4, token="abc")
+
+
+class MigracionDatosAntiguosTests(TransactionTestCase):
+    """La migración no debe perder ni alterar ventas que ya existían."""
+
+    def test_ventas_antiguas_siguen_igual_tras_migrar(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        ex = MigrationExecutor(connection)
+        ex.migrate([("caja", "0005_cierre_contacto")])
+        try:
+            Viejo = ex.loader.project_state([("caja", "0005_cierre_contacto")]).apps.get_model("caja", "Venta")
+            Viejo.objects.create(neto=84, iva=16, total=100, metodo_pago="efectivo")
+            ex = MigrationExecutor(connection)
+            ex.migrate([("caja", "0006_anti_duplicado_anulacion")])
+            v = Venta.objects.get()
+            self.assertEqual((v.total, v.metodo_pago, v.cajero, v.token, v.anulada), (100, "efectivo", None, None, False))
+        finally:
+            MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
