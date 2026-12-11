@@ -1216,3 +1216,85 @@ print(sorted(res), Venta.objects.count())
                                env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "[200, 200, 200, 200, 200, 200] 1")
+
+
+class CierreGrandesVolumenesTests(TestCase):
+    """T6: el cierre no depende de listas de ids y es seguro ante ventas que entran o cierres simultáneos."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+
+    def setUp(self):
+        self.client.login(username="jefe", password="x")
+
+    def test_cierra_40000_ventas(self):
+        Venta.objects.bulk_create([Venta(neto=1, iva=0, total=100 + i % 7, metodo_pago="efectivo" if i % 2 else "debito")
+                                   for i in range(40000)], batch_size=2000)
+        esperado = sum(v for v in Venta.objects.values_list("total", flat=True))
+        r = self.client.post("/cierre/cerrar/", {"fondo_inicial": 1000}, follow=True)
+        self.assertContains(r, "Caja cerrada")
+        c = Cierre.objects.get()
+        self.assertEqual((c.n_ventas, c.total), (40000, esperado))
+        self.assertEqual(Venta.objects.filter(cierre__isnull=True).count(), 0)
+        self.assertEqual(Venta.objects.filter(cierre=c).count(), 40000)
+        en_efectivo = sum(m["total"] for m in c.por_metodo if m["clave"] == "efectivo")
+        self.assertEqual(c.efectivo_esperado, 1000 + en_efectivo)
+
+    def test_venta_que_entra_durante_el_cierre_queda_para_el_siguiente(self):
+        from unittest import mock
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        original = reportes.resumen
+
+        def con_colada(ventas):
+            Venta.objects.create(neto=1, iva=0, total=777, metodo_pago="efectivo")   # llega justo en ese momento
+            return original(ventas)
+        with mock.patch.object(reportes, "resumen", con_colada):
+            self.client.post("/cierre/cerrar/", {})
+        c = Cierre.objects.get()
+        self.assertEqual((c.n_ventas, c.total), (1, 1000))
+        tardia = Venta.objects.get(total=777)
+        self.assertIsNone(tardia.cierre)
+        self.client.post("/cierre/cerrar/", {})
+        self.assertEqual(Cierre.objects.count(), 2)
+        self.assertEqual(Cierre.objects.first().total, 777)
+
+    def test_sistema_ocupado_da_mensaje_y_no_cierra_nada(self):
+        from unittest import mock
+        from django.db import OperationalError
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        with mock.patch.object(Cierre.objects, "create", side_effect=OperationalError("database is locked")):
+            r = self.client.post("/cierre/cerrar/", {}, follow=True)
+        self.assertContains(r, "ocupado")
+        self.assertEqual(Cierre.objects.count(), 0)
+        self.assertEqual(Venta.objects.filter(cierre__isnull=True).count(), 1)
+
+    def test_dos_cierres_simultaneos_crean_un_solo_cierre(self):
+        import subprocess, sys
+        codigo = """
+import threading, django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+call_command('migrate', verbosity=0)
+from django.contrib.auth.models import User
+from django.test import Client
+from caja.models import Venta, Cierre
+User.objects.create_user('a', password='x', is_staff=True)
+Venta.objects.bulk_create([Venta(neto=1, iva=0, total=100, metodo_pago='efectivo') for _ in range(500)])
+res = []
+def hilo():
+    c = Client(HTTP_HOST='localhost'); c.login(username='a', password='x')
+    r = c.post('/cierre/cerrar/', {}, follow=True)
+    res.append(r.status_code)
+    connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(2)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(res, Cierre.objects.count(), Cierre.objects.get().n_ventas, Venta.objects.filter(cierre__isnull=True).count())
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "RESPALDOS_DIR": os.path.join(d, "r"),
+                                    "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "[200, 200] 1 500 0")
