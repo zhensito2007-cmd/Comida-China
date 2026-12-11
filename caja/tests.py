@@ -915,3 +915,35 @@ class ArranqueSeguroTests(TestCase):
     def test_host_desconocido_es_rechazado(self):
         with self.settings(ALLOWED_HOSTS=["localhost"]):
             self.assertEqual(self.client.get("/login/", HTTP_HOST="malo.example.com").status_code, 400)
+
+
+class SQLiteConcurrenciaTests(TestCase):
+    """T2: base de datos en archivo real, varios hilos vendiendo a la vez (proceso aparte)."""
+
+    def test_wal_y_escrituras_simultaneas(self):
+        import subprocess, sys
+        codigo = """
+import threading, django
+django.setup()
+from django.core.management import call_command
+from django.db import connection, connections
+call_command('migrate', verbosity=0)
+from caja.models import Venta
+errores = []
+def hilo():
+    try:
+        for _ in range(25):
+            Venta.objects.create(neto=1, iva=0, total=1, metodo_pago='efectivo')
+    except Exception as e:
+        errores.append(repr(e))
+    finally:
+        connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(6)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(connection.cursor().execute('PRAGMA journal_mode').fetchone()[0], Venta.objects.count(), errores)
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "wal 150 []")
