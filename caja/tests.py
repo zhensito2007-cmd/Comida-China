@@ -1173,6 +1173,65 @@ class AntiDuplicadoTests(TestCase):
         self.assertTrue(r.json()["repetida"])
         self.assertEqual(Venta.objects.count(), 1)
 
+    def _beto(self):
+        User.objects.create_user("beto", password="x", first_name="Beto")
+        c = self.client_class(); c.login(username="beto", password="x")
+        return c
+
+    def test_token_ajeno_nunca_revela_la_venta_en_ninguna_ruta(self):
+        """Venta de Ana con token «a…»; Beto usa el mismo token por cada camino de recuperación."""
+        from unittest import mock
+        from . import views
+        self.cobrar()                                          # venta de Ana
+        beto = self._beto()
+        real = views._venta_del_token
+
+        def comprobar(r, ruta):
+            self.assertEqual(r.status_code, 409, ruta)
+            self.assertNotIn("url", r.json(), ruta)
+            self.assertNotIn("folio", r.json(), ruta)
+            self.assertEqual(Venta.objects.count(), 1, ruta)
+
+        comprobar(self.cobrar(client=beto), "comprobación inicial")
+
+        # Camino 2: la venta de Ana aparece justo mientras Beto valida (se detecta dentro de la transacción)
+        llamadas = []
+
+        def solo_la_ultima(token, usuario):                    # ignora la 1.ª comprobación (no vio nada todavía)
+            llamadas.append(1)
+            return None if len(llamadas) == 1 else real(token, usuario)
+        with mock.patch.object(views, "_venta_del_token", solo_la_ultima):
+            comprobar(self.cobrar(client=beto), "dentro de la transacción")
+        self.assertEqual(len(llamadas), 2)
+
+        # Camino 3: se pierde también la comprobación de la transacción y salta el IntegrityError
+        llamadas.clear()
+
+        def solo_tras_el_error(token, usuario):
+            llamadas.append(1)
+            return None if len(llamadas) <= 2 else real(token, usuario)
+        with mock.patch.object(views, "_venta_del_token", solo_tras_el_error):
+            comprobar(self.cobrar(client=beto), "IntegrityError")
+        self.assertEqual(len(llamadas), 3)
+
+    def test_el_mismo_cajero_sigue_recuperando_su_venta_por_todos_los_caminos(self):
+        from unittest import mock
+        from . import views
+        original_r = self.cobrar()
+        real = views._venta_del_token
+        for ignoradas in (1, 2):                               # transacción / IntegrityError
+            llamadas = []
+
+            def parcial(token, usuario, ignoradas=ignoradas, llamadas=llamadas):
+                llamadas.append(1)
+                return None if len(llamadas) <= ignoradas else real(token, usuario)
+            with mock.patch.object(views, "_venta_del_token", parcial):
+                r = self.cobrar()
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["url"], original_r.json()["url"])
+            self.assertTrue(r.json()["repetida"])
+        self.assertEqual(Venta.objects.count(), 1)
+
     def test_se_registra_el_cajero_y_se_muestra(self):
         self.cobrar()
         v = Venta.objects.get()
