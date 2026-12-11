@@ -4,7 +4,7 @@
 {% block content %}
 <div class="cabecera">
   <div><h1>Boletas e historial</h1>
-    <p>{{ n }} venta{{ n|pluralize }} · total {{ total|peso }}{% if descuentos %} · descuentos {{ descuentos|peso }}{% endif %}</p></div>
+    <p>{{ n }} venta{{ n|pluralize }} · total {{ total|peso }}{% if descuentos %} · descuentos {{ descuentos|peso }}{% endif %}{% if n_anuladas %} · {{ n_anuladas }} anulada{{ n_anuladas|pluralize }} (no cuentan){% endif %}</p></div>
 </div>
 <form method="get" class="filtros">
   <input type="text" name="folio" value="{{ folio }}" placeholder="N° de venta (folio)" inputmode="numeric" aria-label="Número de venta" style="max-width:190px;flex:0 1 190px">
@@ -15,9 +15,9 @@
 </form>
 <div class="tarjeta tabla-caja"><table class="tabla apilable">
   <thead><tr><th>N°</th><th>Fecha y hora</th><th>Productos y menús</th><th>Pago</th><th>Cajero</th><th class="der">Descuento</th><th class="der">Total</th><th></th></tr></thead><tbody>
-  {% for v in pagina %}<tr>
+  {% for v in pagina %}<tr{% if v.anulada %} class="anulada"{% endif %}>
     <td><b>#{{ v.pk }}</b></td><td>{{ v.fecha|date:"d-m-Y H:i" }}</td>
-    <td>{{ v.resumen|truncatechars:80 }}{% if v.nota %}<div class="ayuda">{{ v.nota }}</div>{% endif %}</td>
+    <td>{{ v.resumen|truncatechars:80 }}{% if v.nota %}<div class="ayuda">{{ v.nota }}</div>{% endif %}{% if v.anulada %}<div><span class="badge off">ANULADA</span> <span class="ayuda">{{ v.motivo_anulacion }}</span></div>{% endif %}</td>
     <td>{{ v.metodo_nombre }}</td><td>{{ v.cajero_nombre|default:"—" }}</td><td class="der">{% if v.descuento %}-{{ v.descuento|peso }}{% else %}—{% endif %}</td>
     <td class="der"><b>{{ v.total|peso }}</b></td>
     <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'boleta' v.pk %}">Ver detalle</a></td>

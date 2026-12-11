@@ -4,8 +4,9 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
-from .models import Categoria, Config, Menu, Producto
+from .models import Categoria, Config, Menu, Producto, Venta
 
 PRECIO_MAX = 9_999_999
 
@@ -215,11 +216,49 @@ class UsuarioForm(forms.ModelForm):
 
 
 # ------------------------------ CONFIGURACIÓN ------------------------------
+class AnularForm(forms.Form):
+    """Anulación de una venta: exige un motivo y deja registrado quién y cuándo. La venta nunca se borra."""
+    motivo = forms.CharField(label="Motivo de la anulación", max_length=200,
+                             widget=forms.TextInput(attrs={"placeholder": "Ej.: producto equivocado, cliente se arrepintió"}),
+                             help_text="Obligatorio. Queda guardado junto con tu usuario y la fecha.")
+
+    def __init__(self, *args, venta, usuario, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.venta, self.usuario = venta, usuario
+
+    def clean_motivo(self):
+        motivo = " ".join(self.cleaned_data["motivo"].split())
+        if len(motivo) < 5:
+            raise ValidationError("Escribe un motivo de al menos 5 letras.")
+        return motivo
+
+    def _revisar(self, venta):
+        if venta.anulada:
+            raise ValidationError("Esta venta ya está anulada.")
+        if venta.cierre_id:
+            raise ValidationError(f"Esta venta ya pertenece al cierre de caja N° {venta.cierre_id} y no se puede anular. "
+                                  "Un cierre es un registro cerrado.")
+
+    def clean(self):
+        datos = super().clean()
+        self._revisar(self.venta)
+        return datos
+
+    def save(self):
+        """Anula con una sola actualización condicionada: si entre tanto la venta se anuló o se cerró, no hace nada."""
+        n = Venta.objects.filter(pk=self.venta.pk, anulada_en__isnull=True, cierre__isnull=True).update(
+            anulada_en=timezone.now(), anulada_por=self.usuario, motivo_anulacion=self.cleaned_data["motivo"])
+        venta = Venta.objects.get(pk=self.venta.pk)
+        if not n:
+            self._revisar(venta)
+        return venta
+
+
 class ConfigForm(forms.ModelForm):
     class Meta:
         model = Config
         fields = ["nombre_negocio", "nombre_jefe", "rut", "direccion", "telefono", "contacto", "mensaje_final",
-                  "iva_pct", "papel", "imp_vid", "imp_pid"]
+                  "iva_pct", "papel", "imp_vid", "imp_pid", "descuentos_trabajadores"]
 
     def clean_iva_pct(self):
         v = self.cleaned_data["iva_pct"]

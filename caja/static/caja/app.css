@@ -93,6 +93,7 @@ input[type=text],input[type=password],input[type=date],input[type=number],select
 /* ---------- Listas, filtros y formularios en modal ---------- */
 .filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.filtros input[type=text]{flex:1;min-width:200px;width:auto}.filtros select{width:auto}
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;font-weight:600}
+.tabla tr.anulada td{color:var(--muted)}.tabla tr.anulada td b{text-decoration:line-through}
 .badge.ok{background:var(--primary-soft);color:var(--primary-d)}.badge.off{background:#eceae5;color:var(--muted)}
 .fila-acciones{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.fila-acciones form{margin:0}
 .ayuda{color:var(--muted)}small.error{color:var(--danger-d);font-weight:500}

@@ -17,6 +17,11 @@
     {% for c in form %}{% if c.name == "imp_vid" or c.name == "imp_pid" %}
     <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% endif %}</div>{% endif %}{% endfor %}
   </section>
+  <section class="tarjeta" style="margin-bottom:16px"><h2>Permisos</h2>
+    {% for c in form %}{% if c.name == "descuentos_trabajadores" %}
+    <div class="campo check"><label>{{ c }} {{ c.label }}</label></div>
+    <p class="ayuda" style="margin:0">Apagado: solo los administradores dan descuentos. Las anulaciones de ventas son siempre solo del administrador.</p>{% endif %}{% endfor %}
+  </section>
   <button class="btn btn-primario btn-grande">Guardar configuración</button>
 </form>
 <section class="tarjeta" style="max-width:760px;margin-top:24px"><h2>Respaldos de la base de datos</h2>

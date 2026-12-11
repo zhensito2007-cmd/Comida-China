@@ -56,7 +56,7 @@ def estadisticas(request):
     agrupar = request.GET.get("agrupar", "dia")
     if agrupar not in ("dia", "semana", "mes"):
         agrupar = "dia"
-    ventas = Venta.objects.filter(fecha__date__gte=desde, fecha__date__lte=hasta)
+    ventas = Venta.objects.vigentes().filter(fecha__date__gte=desde, fecha__date__lte=hasta)
     productos, menus = reportes.mas_vendidos(ventas)
     metodos = reportes.por_metodo(ventas)
     resumen = reportes.resumen(ventas)

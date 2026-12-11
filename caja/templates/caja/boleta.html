@@ -18,12 +18,16 @@
 {% block content %}
 <div class="cabecera"><div><h1>Venta N° {{ venta.pk }}</h1>
   <p>{{ venta.fecha|date:"d-m-Y H:i" }} · {{ venta.metodo_nombre }}{% if venta.cajero_nombre %} · atendió {{ venta.cajero_nombre }}{% endif %} · comprobante interno (no es boleta tributaria)</p></div></div>
+{% if venta.anulada %}<div class="alerta noprint"><b>Venta anulada</b> el {{ venta.anulada_en|date:"d-m-Y H:i" }}{% if venta.anulada_por %} por {{ venta.anulada_por.first_name|default:venta.anulada_por.username }}{% endif %}.
+  Motivo: {{ venta.motivo_anulacion }}. No cuenta en totales, estadísticas ni cierre.</div>{% endif %}
 <div class="acciones noprint">
   <button class="btn btn-primario" onclick="window.print()"><svg class="ic"><use href="#i-imprimir"/></svg>Imprimir comprobante</button>
   {% if usb %}<form method="post" action="{% url 'imprimir_usb' venta.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn btn-secundario">Imprimir en impresora USB</button></form>{% endif %}
   <a class="btn btn-secundario" href="{% url 'historial' %}">Volver al historial</a>
   <a class="btn btn-secundario" href="{% url 'venta' %}">Nueva venta</a>
+  {% if user.is_staff and not venta.anulada %}{% if venta.cierre_id %}<span class="ayuda" style="align-self:center">Incluida en el cierre de caja N° {{ venta.cierre_id }}: ya no se puede anular.</span>
+  {% else %}<button class="btn btn-peligro" data-modal="{% url 'venta_anular' venta.pk %}">Anular venta</button>{% endif %}{% endif %}
 </div>
 <div class="detalle-venta">
   <section class="tarjeta tabla-caja noprint" style="padding:0">

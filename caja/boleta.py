@@ -39,6 +39,12 @@ def texto_boleta(venta, config):
         L += _centrar(config.contacto, w)
     fecha = timezone.localtime(venta.fecha).strftime("%d-%m-%Y %H:%M")
     L += ["-" * w] + _centrar(f"COMPROBANTE DE VENTA N° {venta.pk}", w) + _centrar(fecha, w)
+    if venta.anulada:
+        anulada = timezone.localtime(venta.anulada_en).strftime("%d-%m-%Y %H:%M")
+        L += ["*" * w] + _centrar("*** VENTA ANULADA ***", w) + _centrar(f"Anulada el {anulada}", w)
+        if venta.motivo_anulacion:
+            L += _centrar("Motivo: " + venta.motivo_anulacion, w)
+        L.append("*" * w)
     if venta.cajero_nombre:
         L += _centrar("Atendió: " + venta.cajero_nombre, w)
     if venta.nota:

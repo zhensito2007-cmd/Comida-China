@@ -40,10 +40,12 @@
     <div id="lineas"></div>
     <div class="calculo">
       <div class="fila-calc"><span>Subtotal</span><b id="subtotal">$0</b></div>
+      {% if puede_descontar %}
       <div class="fila-calc"><span>Descuento</span>
         <span class="desc-ctl"><select id="desc-tipo" aria-label="Tipo de descuento"><option value="monto">$</option><option value="porcentaje">%</option></select>
         <input type="number" id="desc-valor" min="0" placeholder="0" aria-label="Valor del descuento"></span></div>
       <div class="fila-calc" id="fila-desc" style="display:none"><span class="ayuda">Descuento aplicado</span><b id="desc-monto"></b></div>
+      {% endif %}
     </div>
     <div class="total"><span>Total</span><span id="total">$0</span></div>
     <div class="campo" style="margin-bottom:8px"><label>Método de pago</label></div>
@@ -68,6 +70,8 @@ const productos = JSON.parse(document.getElementById("datos-productos").textCont
 const menus = JSON.parse(document.getElementById("datos-menus").textContent);
 const MENUS = "__menus";
 const $ = id => document.getElementById(id);
+const descTipo = () => $("desc-tipo") ? $("desc-tipo").value : "monto";      // sin control de descuento = sin descuento
+const descValor = () => $("desc-valor") ? (parseInt($("desc-valor").value) || 0) : 0;
 const fmt = n => "$" + n.toLocaleString("es-CL");
 const normal = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 let categoria = null, carro = [], metodo = null;   // carro: {tipo: "p" producto | "m" menú, id, variante, cantidad}
@@ -115,10 +119,10 @@ function dibujarProductos() {
 }
 // Mismo cálculo que el servidor (el servidor es quien decide el valor final)
 function descuento(sub) {
-  const v = parseInt($("desc-valor").value) || 0;
+  const v = descValor();
   if (v <= 0) return {monto: 0};
-  const monto = $("desc-tipo").value === "porcentaje" ? Math.floor((sub * v + 50) / 100) : v;
-  if ($("desc-tipo").value === "porcentaje" && v > 100) return {monto: 0, error: "El porcentaje debe estar entre 0 y 100."};
+  const monto = descTipo() === "porcentaje" ? Math.floor((sub * v + 50) / 100) : v;
+  if (descTipo() === "porcentaje" && v > 100) return {monto: 0, error: "El porcentaje debe estar entre 0 y 100."};
   if (monto >= sub) return {monto: 0, error: "El descuento no puede ser igual o mayor al total del pedido."};
   return {monto};
 }
@@ -145,8 +149,7 @@ function dibujar() {
   });
   const d = descuento(sub), total = sub - d.monto;
   $("subtotal").textContent = fmt(sub);
-  $("fila-desc").style.display = d.monto ? "flex" : "none";
-  $("desc-monto").textContent = "-" + fmt(d.monto);
+  if ($("fila-desc")) { $("fila-desc").style.display = d.monto ? "flex" : "none"; $("desc-monto").textContent = "-" + fmt(d.monto); }
   $("total").textContent = fmt(total);
   if (d.error) mostrar(d.error); else ocultar();
   const pc = parseInt($("paga-con").value) || 0;
@@ -156,7 +159,7 @@ const mostrar = t => { $("error").textContent = t; $("error").style.display = "b
 const ocultar = () => { $("error").style.display = "none"; };
 
 $("buscar").addEventListener("input", dibujarProductos);
-["desc-tipo", "desc-valor", "paga-con"].forEach(id => $(id).addEventListener("input", dibujar));
+["desc-tipo", "desc-valor", "paga-con"].forEach(id => $(id)?.addEventListener("input", dibujar));
 $("pagos").querySelectorAll("button").forEach(b => b.onclick = () => {
   metodo = b.dataset.metodo;
   $("pagos").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
@@ -165,7 +168,7 @@ $("pagos").querySelectorAll("button").forEach(b => b.onclick = () => {
 });
 $("vaciar").onclick = () => {
   if (!carro.length) return;
-  confirmar("Se quitarán todos los productos del pedido.", () => { carro = []; $("desc-valor").value = ""; $("paga-con").value = ""; dibujar(); }, {titulo: "¿Vaciar el pedido?", boton: "Vaciar"});
+  confirmar("Se quitarán todos los productos del pedido.", () => { carro = []; if ($("desc-valor")) $("desc-valor").value = ""; $("paga-con").value = ""; dibujar(); }, {titulo: "¿Vaciar el pedido?", boton: "Vaciar"});
 };
 // Identifica este intento de cobro. Si se repite (doble clic, reintento tras un corte), el servidor devuelve
 // la venta ya registrada en vez de crear otra. Si el pedido cambia, el intento es otro y lleva otro token.
@@ -183,7 +186,7 @@ $("cobrar").onclick = async () => {
   const pedido = {
     items: carro.map(l => l.tipo === "m" ? {menu: l.id, cantidad: l.cantidad} : {id: l.id, variante: l.variante, cantidad: l.cantidad}),
     nota: $("nota").value, metodo_pago: metodo,
-    descuento: {tipo: $("desc-tipo").value, valor: parseInt($("desc-valor").value) || 0},
+    descuento: {tipo: descTipo(), valor: descValor()},
   };
   const firma = JSON.stringify(pedido);
   if (!intento || intento.firma !== firma) intento = {firma, token: tokenNuevo()};

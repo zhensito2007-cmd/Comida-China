@@ -391,8 +391,8 @@ class MenusTests(TestCase):
 
 class VentasYComprobantesTests(TestCase):
     def setUp(self):
-        User.objects.create_user("mozo", password="x")
-        self.client.login(username="mozo", password="x")        # un trabajador (no administrador) puede vender
+        User.objects.create_user("jefe", password="x", is_staff=True)      # los descuentos son del administrador
+        self.client.login(username="jefe", password="x")
         self.arroz = Producto.objects.create(codigo="1", nombre="Arroz chaufa", precio=4000)
         self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
 
@@ -1298,3 +1298,133 @@ print(res, Cierre.objects.count(), Cierre.objects.get().n_ventas, Venta.objects.
                                     "DJANGO_SETTINGS_MODULE": "config.settings"})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "[200, 200] 1 500 0")
+
+
+class AnulacionTests(TestCase):
+    """T7: anular con motivo, usuario y fecha; nunca borrar; las anuladas no cuentan en ningún total."""
+
+    def setUp(self):
+        self.jefe = User.objects.create_user("jefe", password="x", is_staff=True, first_name="Jefa")
+        self.mozo = User.objects.create_user("mozo", password="x")
+        self.te = Producto.objects.create(codigo="T", nombre="Té", precio=1000)
+        self.client.login(username="jefe", password="x")
+        self.v1 = self.vender(2)
+        self.v2 = self.vender(1)
+
+    def vender(self, n):
+        r = self.client.post("/venta/crear/", _json({"items": [{"id": self.te.id, "cantidad": n}], "metodo_pago": "efectivo"}),
+                             content_type="application/json")
+        return Venta.objects.get(pk=r.json()["folio"])
+
+    def anular(self, v, motivo="Se equivocó el pedido", client=None):
+        return (client or self.client).post(f"/venta/{v.pk}/anular/", {"motivo": motivo})
+
+    def test_anula_y_guarda_motivo_usuario_y_fecha(self):
+        antes = timezone.now()
+        r = self.anular(self.v1)
+        self.assertEqual(r.json(), {"ok": True})
+        v = Venta.objects.get(pk=self.v1.pk)
+        self.assertTrue(v.anulada)
+        self.assertEqual((v.motivo_anulacion, v.anulada_por), ("Se equivocó el pedido", self.jefe))
+        self.assertGreaterEqual(v.anulada_en, antes)
+        self.assertEqual(Venta.objects.count(), 2)            # no se borra
+
+    def test_el_motivo_es_obligatorio(self):
+        for malo in ("", "   ", "ok", "a b"):
+            r = self.anular(self.v1, malo)
+            self.assertEqual(r.status_code, 422, malo)
+        self.assertFalse(Venta.objects.get(pk=self.v1.pk).anulada)
+
+    def test_el_trabajador_no_puede_anular(self):
+        c = self.client_class(); c.login(username="mozo", password="x")
+        self.assertEqual(self.anular(self.v1, client=c).status_code, 403)
+        self.assertEqual(c.get(f"/venta/{self.v1.pk}/anular/").status_code, 403)
+        self.assertFalse(Venta.objects.get(pk=self.v1.pk).anulada)
+        self.assertNotContains(c.get(f"/boleta/{self.v1.pk}/"), "Anular venta")
+
+    def test_no_se_anula_dos_veces_ni_una_venta_cerrada(self):
+        self.anular(self.v1)
+        r = self.anular(self.v1, "otro motivo distinto")
+        self.assertEqual(r.status_code, 422)
+        self.assertContains(r, "ya está anulada", status_code=422)
+        self.assertEqual(Venta.objects.get(pk=self.v1.pk).motivo_anulacion, "Se equivocó el pedido")   # no se pisa
+        self.client.post("/cierre/cerrar/", {})
+        r = self.anular(self.v2)
+        self.assertContains(r, "ya pertenece al cierre", status_code=422)
+        self.assertFalse(Venta.objects.get(pk=self.v2.pk).anulada)
+        self.assertContains(self.client.get(f"/boleta/{self.v2.pk}/"), "ya no se puede anular")
+
+    def test_la_anulada_no_cuenta_en_panel_historial_estadisticas_ni_cierre(self):
+        self.anular(self.v1)                                  # v1 = 2.000, v2 = 1.000
+        self.assertEqual(self.client.get("/panel/").context["total"], 1000)
+        h = self.client.get("/historial/")
+        self.assertEqual((h.context["n"], h.context["total"], h.context["n_anuladas"]), (1, 1000, 1))
+        self.assertContains(h, "ANULADA")
+        hoy = timezone.localdate().isoformat()
+        e = self.client.get(f"/estadisticas/?desde={hoy}&hasta={hoy}")
+        self.assertEqual((e.context["resumen"]["n"], e.context["resumen"]["total"]), (1, 1000))
+        self.assertEqual([p["c"] for p in e.context["productos"]], [1])
+        c = self.client.get("/cierre/")
+        self.assertEqual((c.context["resumen"]["n"], c.context["resumen"]["total"]), (1, 1000))
+        self.client.post("/cierre/cerrar/", {"fondo_inicial": 500})
+        cierre = Cierre.objects.get()
+        self.assertEqual((cierre.n_ventas, cierre.total, cierre.efectivo_esperado), (1, 1000, 1500))
+        self.assertEqual(Venta.objects.filter(cierre=cierre).count(), 2)     # la anulada también queda cerrada
+
+    def test_cierre_con_solo_ventas_anuladas_no_se_cierra(self):
+        self.anular(self.v1); self.anular(self.v2)
+        r = self.client.post("/cierre/cerrar/", {}, follow=True)
+        self.assertContains(r, "No hay ventas por cerrar")
+        self.assertEqual(Cierre.objects.count(), 0)
+
+    def test_comprobante_de_anulada_lo_dice(self):
+        self.anular(self.v1)
+        v = Venta.objects.get(pk=self.v1.pk)
+        texto = texto_boleta(v, Config.actual())
+        self.assertIn("VENTA ANULADA", texto)
+        self.assertIn("Motivo: Se equivocó el pedido", texto)
+        for linea in texto.splitlines():
+            self.assertLessEqual(len(linea), Config.actual().columnas)
+        self.assertNotIn("VENTA ANULADA", texto_boleta(Venta.objects.get(pk=self.v2.pk), Config.actual()))
+        r = self.client.get(f"/boleta/{v.pk}/?auto=1")
+        self.assertContains(r, "Venta anulada")
+        self.assertNotContains(r, "window.print(), 300")      # una anulada no se imprime sola
+
+
+class DescuentosPermisoTests(TestCase):
+    def setUp(self):
+        self.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+        self.mozo = User.objects.create_user("mozo", password="x")
+        self.te = Producto.objects.create(codigo="T", nombre="Té", precio=1000)
+
+    def vender(self, user, desc):
+        c = self.client_class(); c.login(username=user, password="x")
+        return c.post("/venta/crear/", _json({"items": [{"id": self.te.id, "cantidad": 2}], "metodo_pago": "efectivo",
+                                              "descuento": desc}), content_type="application/json")
+
+    def test_por_defecto_solo_el_administrador_da_descuentos(self):
+        self.assertFalse(Config.actual().descuentos_trabajadores)
+        r = self.vender("mozo", {"tipo": "monto", "valor": 500})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(Venta.objects.count(), 0)
+        self.assertEqual(self.vender("jefe", {"tipo": "monto", "valor": 500}).status_code, 200)
+        self.assertEqual(Venta.objects.get().descuento, 500)
+
+    def test_el_trabajador_vende_normal_sin_descuento(self):
+        self.assertEqual(self.vender("mozo", {"tipo": "monto", "valor": 0}).status_code, 200)
+        self.assertEqual(self.vender("mozo", None).status_code, 200)
+        self.assertEqual(Venta.objects.count(), 2)
+
+    def test_la_pantalla_oculta_el_descuento_al_trabajador(self):
+        c = self.client_class(); c.login(username="mozo", password="x")
+        self.assertNotContains(c.get("/venta/"), 'id="desc-valor"')
+        self.client.login(username="jefe", password="x")
+        self.assertContains(self.client.get("/venta/"), 'id="desc-valor"')
+
+    def test_el_administrador_puede_habilitarlo_para_trabajadores(self):
+        self.client.login(username="jefe", password="x")
+        datos = {"nombre_negocio": "X", "iva_pct": "19", "papel": "80", "descuentos_trabajadores": "on"}
+        self.assertEqual(self.client.post("/configuracion/", datos).status_code, 302)
+        self.assertTrue(Config.actual().descuentos_trabajadores)
+        self.assertEqual(self.vender("mozo", {"tipo": "porcentaje", "valor": 10}).status_code, 200)
+        self.assertEqual(Venta.objects.get().descuento, 200)

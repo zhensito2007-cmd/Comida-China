@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.deletion import ProtectedError
@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from .forms import CategoriaForm, MenuForm, ProductoForm, parsear_componentes
+from .forms import AnularForm, CategoriaForm, MenuForm, ProductoForm, parsear_componentes
 from .boleta import calcular_totales, texto_boleta
 from .impresion import ErrorImpresora, imprimir
 from .models import METODOS_PAGO, Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
@@ -63,21 +63,21 @@ def inicio(request):
 @admin_requerido
 def panel(request):
     hoy = timezone.localdate()
-    r = Venta.objects.filter(fecha__date=hoy).aggregate(n=Count("id"), total=Sum("total"))
+    r = Venta.objects.vigentes().filter(fecha__date=hoy).aggregate(n=Count("id"), total=Sum("total"))
     n, total = r["n"] or 0, r["total"] or 0
-    top = list(DetalleVenta.objects.filter(venta__fecha__date=hoy).values("nombre")
+    top = list(DetalleVenta.objects.filter(venta__anulada_en__isnull=True, venta__fecha__date=hoy).values("nombre")
                .annotate(c=Sum("cantidad")).order_by("-c", "nombre")[:5])
     for p in top:
         p["pct"] = round(p["c"] * 100 / top[0]["c"])
     dias = [hoy - timedelta(days=i) for i in range(6, -1, -1)]
-    por_dia = {d["dia"]: d["t"] for d in Venta.objects.filter(fecha__date__gte=dias[0])
+    por_dia = {d["dia"]: d["t"] for d in Venta.objects.vigentes().filter(fecha__date__gte=dias[0])
                .annotate(dia=TruncDate("fecha")).values("dia").annotate(t=Sum("total"))}
     mayor = max(por_dia.values(), default=0)
     semana = [{"dia": d, "total": por_dia.get(d, 0),
                "pct": round(por_dia.get(d, 0) * 100 / mayor) if mayor else 0} for d in dias]
     return render(request, "caja/panel.html", {
         "hoy": hoy, "n": n, "total": total, "promedio": round(total / n) if n else 0,
-        "top": top, "semana": semana, "ultimas": Venta.objects.all()[:8],
+        "top": top, "semana": semana, "ultimas": Venta.objects.vigentes()[:8],
     })
 
 
@@ -98,11 +98,17 @@ def venta(request):
               "contenido": [f"{l['item'].cantidad} x {l['item'].nombre_completo}" for l in m.analisis["lineas"]]}
              for m in _menus_vendibles()]
     categorias = list(dict.fromkeys(p["categoria"] for p in productos))
-    return render(request, "caja/venta.html", {"productos": productos, "menus": menus, "categorias": categorias})
+    return render(request, "caja/venta.html", {"productos": productos, "menus": menus, "categorias": categorias,
+                                               "puede_descontar": _puede_descontar(request.user, Config.actual())})
 
 
 class PedidoInvalido(Exception):
     pass
+
+
+def _puede_descontar(usuario, config):
+    """Descuentos: solo administradores, salvo que el negocio los habilite también para trabajadores."""
+    return usuario.is_staff or config.descuentos_trabajadores
 
 
 def _armar_lineas(items):
@@ -211,6 +217,8 @@ def crear_venta(request):
         return JsonResponse({"error": str(e)}, status=400)
 
     config = Config.actual()
+    if descuento and not _puede_descontar(request.user, config):
+        return JsonResponse({"error": "Solo un administrador puede dar descuentos."}, status=403)
     try:
         with transaction.atomic():
             # Dentro de la transacción: si otra petición con el mismo token se coló, se devuelve esa venta.
@@ -238,7 +246,7 @@ def boleta(request, pk):
     config = Config.actual()
     return render(request, "caja/boleta.html", {
         "venta": v, "texto": texto_boleta(v, config), "papel": config.papel,
-        "auto": request.GET.get("auto") == "1",
+        "auto": request.GET.get("auto") == "1" and not v.anulada,
         "usb": bool(config.imp_vid and config.imp_pid),
     })
 
@@ -270,21 +278,41 @@ def historial(request):
     desde, hasta = _fecha(request.GET.get("desde", ""), hoy), _fecha(request.GET.get("hasta", ""), hoy)
     if desde > hasta:
         desde, hasta = hasta, desde
-    lista = Venta.objects.prefetch_related("detalles")
+    lista = Venta.objects.select_related("cajero", "anulada_por").prefetch_related("detalles")
     if folio.isdigit():
         lista = lista.filter(pk=int(folio))
     else:
         folio = ""
         lista = lista.filter(fecha__date__gte=desde, fecha__date__lte=hasta)
-    resumen = lista.aggregate(n=Count("id"), total=Sum("total"), descuentos=Sum("descuento"))
+    resumen = lista.vigentes().aggregate(n=Count("id"), total=Sum("total"), descuentos=Sum("descuento"))
+    n_anuladas = lista.filter(anulada_en__isnull=False).count()
     pagina = Paginator(lista, 25).get_page(request.GET.get("pagina"))
     parametros = request.GET.copy()
     parametros.pop("pagina", None)
     return render(request, "caja/ventas.html", {
         "pagina": pagina, "folio": folio, "desde": desde, "hasta": hasta, "n": resumen["n"] or 0,
-        "total": resumen["total"] or 0, "descuentos": resumen["descuentos"] or 0,
+        "total": resumen["total"] or 0, "descuentos": resumen["descuentos"] or 0, "n_anuladas": n_anuladas,
         "parametros": parametros.urlencode(),
     })
+
+
+@admin_requerido
+def venta_anular(request, pk):
+    """Anula una venta (nunca se borra): pide motivo y guarda usuario y fecha. Solo ventas aún no cerradas."""
+    v = get_object_or_404(Venta, pk=pk)
+    form = AnularForm(request.POST or None, venta=v, usuario=request.user)
+    status = 200
+    if request.method == "POST":
+        status = 422
+        if form.is_valid():
+            try:
+                form.save()
+                messages.success(request, f"Venta N° {v.pk} anulada.")
+                return JsonResponse({"ok": True})
+            except ValidationError as e:
+                form.add_error(None, e)
+    return render(request, "caja/_modal_form.html", {"form": form, "titulo": f"Anular la venta N° {v.pk}",
+                                                     "action": request.path, "boton": "Anular venta", "peligro": True}, status=status)
 
 
 # ------------------------------ PRODUCTOS ------------------------------
