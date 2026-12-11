@@ -75,6 +75,9 @@ class VentaQuerySet(models.QuerySet):
         """Ventas no anuladas: las únicas que cuentan en totales, estadísticas y cierre."""
         return self.filter(anulada_en__isnull=True)
 
+    def delete(self):
+        raise models.ProtectedError("Las ventas no se borran: se anulan (con motivo).", list(self[:1]))
+
 
 class Venta(models.Model):
     """Un pedido = una boleta. Nunca se borra: si hay un error se anula (con motivo, usuario y fecha)."""
@@ -102,6 +105,9 @@ class Venta(models.Model):
 
     def __str__(self):
         return f"Venta #{self.pk}"
+
+    def delete(self, *args, **kwargs):
+        raise models.ProtectedError("Las ventas no se borran: se anulan (con motivo).", [self])
 
     @property
     def anulada(self):

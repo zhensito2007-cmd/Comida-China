@@ -1428,3 +1428,38 @@ class DescuentosPermisoTests(TestCase):
         self.assertTrue(Config.actual().descuentos_trabajadores)
         self.assertEqual(self.vender("mozo", {"tipo": "porcentaje", "valor": 10}).status_code, 200)
         self.assertEqual(Venta.objects.get().descuento, 200)
+
+
+class VentasProtegidasTests(TestCase):
+    """T8: las ventas no se editan ni se borran, ni desde el administrador de Django ni desde el código."""
+
+    def setUp(self):
+        self.root = User.objects.create_superuser("root", password="x")
+        self.v = Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=self.v, nombre="Té", precio=1000, cantidad=1)
+        self.client.login(username="root", password="x")
+
+    def test_admin_de_django_solo_consulta(self):
+        self.assertEqual(self.client.get("/admin/caja/venta/").status_code, 200)
+        self.assertEqual(self.client.get(f"/admin/caja/venta/{self.v.pk}/change/").status_code, 200)     # modo consulta
+        r = self.client.post(f"/admin/caja/venta/{self.v.pk}/change/", {"total": 1, "neto": 1, "iva": 0})
+        self.assertIn(r.status_code, (302, 403))
+        self.assertEqual(Venta.objects.get().total, 1000)
+        self.assertEqual(self.client.get(f"/admin/caja/venta/{self.v.pk}/delete/").status_code, 403)
+        self.assertEqual(self.client.post(f"/admin/caja/venta/{self.v.pk}/delete/", {"post": "yes"}).status_code, 403)
+        self.assertEqual(self.client.get("/admin/caja/venta/add/").status_code, 403)
+        self.assertEqual(Venta.objects.count(), 1)
+        self.assertNotContains(self.client.get(f"/admin/caja/venta/{self.v.pk}/change/"), "Guardar")
+
+    def test_no_se_puede_borrar_desde_el_codigo(self):
+        from django.db.models import ProtectedError
+        with self.assertRaises(ProtectedError):
+            self.v.delete()
+        with self.assertRaises(ProtectedError):
+            Venta.objects.all().delete()
+        self.assertEqual((Venta.objects.count(), DetalleVenta.objects.count()), (1, 1))
+
+    def test_productos_y_categorias_siguen_editables_en_el_admin(self):
+        p = Producto.objects.create(codigo="X", nombre="Algo", precio=100)
+        self.assertEqual(self.client.get(f"/admin/caja/producto/{p.pk}/change/").status_code, 200)
+        self.assertEqual(self.client.get("/admin/caja/categoria/").status_code, 200)
