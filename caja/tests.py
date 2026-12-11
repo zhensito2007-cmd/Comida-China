@@ -955,28 +955,56 @@ print(connection.cursor().execute('PRAGMA journal_mode').fetchone()[0], Venta.ob
 
 
 class RespaldosTests(TestCase):
-    """T3: respaldos y restauración sobre bases SQLite reales en carpetas temporales."""
+    """Respaldos y restauración sobre bases SQLite REALES (migradas por Django) en carpetas temporales."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        import subprocess, sys
+        cls.plantillas = tempfile.TemporaryDirectory()
+        cls.completa = os.path.join(cls.plantillas.name, "completa.sqlite3")
+        cls.antigua = os.path.join(cls.plantillas.name, "antigua.sqlite3")     # sistema anterior: solo hasta caja 0005
+        for ruta, orden in ((cls.completa, ["migrate"]), (cls.antigua, ["migrate", "caja", "0005_cierre_contacto"])):
+            r = subprocess.run([sys.executable, "manage.py", *orden, "-v0"], capture_output=True, text=True,
+                               cwd=str(settings.BASE_DIR), env={**os.environ, "DB_PATH": ruta,
+                                                                "DJANGO_SETTINGS_MODULE": "config.settings"})
+            assert r.returncode == 0, r.stderr
+            c = sqlite3.connect(ruta); c.execute("PRAGMA journal_mode=DELETE"); c.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.plantillas.cleanup()
+        super().tearDownClass()
 
     def setUp(self):
+        import shutil
         from unittest import mock
+        from pathlib import Path
         from . import respaldos
         self.r = respaldos
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = os.path.join(self.tmp.name, "pos.sqlite3")
         self.carpeta = os.path.join(self.tmp.name, "respaldos")
+        shutil.copy(self.completa, self.base)
         self.poner_base(self.base, ["uno", "dos"])
         for p in (mock.patch.dict(os.environ, {"RESPALDOS_DIR": self.carpeta}),
-                  mock.patch.object(respaldos, "base_actual", lambda: __import__("pathlib").Path(self.base))):
+                  mock.patch.object(respaldos, "base_actual", lambda: Path(self.base))):
             p.start()
             self.addCleanup(p.stop)
 
-    def poner_base(self, ruta, nombres):
+    def nueva(self, nombre, origen=None):
+        import shutil
+        ruta = os.path.join(self.tmp.name, nombre)
+        shutil.copy(origen or self.completa, ruta)
+        return ruta
+
+    def poner_base(self, ruta, notas):
         c = sqlite3.connect(ruta)
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("CREATE TABLE IF NOT EXISTS caja_venta (id INTEGER PRIMARY KEY, nota TEXT)")
         c.execute("DELETE FROM caja_venta")
-        c.executemany("INSERT INTO caja_venta (nota) VALUES (?)", [(n,) for n in nombres])
+        extra = ", motivo_anulacion" if any(r[1] == "motivo_anulacion" for r in c.execute("PRAGMA table_info(caja_venta)")) else ""
+        c.executemany(f"INSERT INTO caja_venta (fecha, neto, iva, total, nota, descuento, metodo_pago{extra}) "
+                      f"VALUES ('2026-01-01 10:00:00', 1, 0, 1, ?, 0, 'efectivo'{', \'\'' if extra else ''})", [(n,) for n in notas])
         c.commit(); c.close()
 
     def notas(self, ruta):
@@ -986,11 +1014,23 @@ class RespaldosTests(TestCase):
         finally:
             c.close()
 
+    def sql(self, ruta, *ordenes):
+        c = sqlite3.connect(ruta)
+        for o in ordenes:
+            c.execute(o)
+        c.commit(); c.close()
+
+    def assertBaseIntacta(self):
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+        self.assertEqual([r for r in self.r.listar() if "antes-de-restaurar" in r["nombre"]], [])   # ni copia previa
+
+    # ---- respaldos
     def test_respaldo_es_una_copia_completa_y_verificada(self):
         ruta = self.r.crear_respaldo("manual")
         self.assertTrue(ruta.name.startswith("respaldo-") and ruta.name.endswith("-manual.sqlite3"))
         self.assertEqual(self.notas(ruta), ["uno", "dos"])
-        self.assertEqual([n for n in os.listdir(self.carpeta) if not n.endswith(".sqlite3")], [])   # sin restos -wal/-shm/.parcial
+        self.r.validar_respaldo(ruta)
+        self.assertEqual([n for n in os.listdir(self.carpeta) if not n.endswith(".sqlite3")], [])   # sin restos
 
     def test_conserva_solo_los_ultimos_30(self):
         for _ in range(33):
@@ -1002,23 +1042,146 @@ class RespaldosTests(TestCase):
         with self.assertRaises(self.r.ErrorRespaldo):
             self.r.crear_respaldo()
 
-    def test_restaurar_recupera_datos_y_protege_la_base_actual(self):
+    # ---- 1. respaldo válido
+    def test_restaurar_un_respaldo_valido_recupera_datos_y_protege_la_base_actual(self):
         ruta = self.r.crear_respaldo("manual")
         self.poner_base(self.base, ["alterada"])
         seguridad = self.r.restaurar(ruta)
         self.assertEqual(self.notas(self.base), ["uno", "dos"])
         self.assertEqual(self.notas(seguridad), ["alterada"])          # la base previa quedó guardada
+        self.r.validar_respaldo(self.base)
 
-    def test_restaurar_rechaza_archivos_invalidos_sin_tocar_la_base(self):
-        basura = os.path.join(self.tmp.name, "basura.sqlite3")
-        open(basura, "wb").write(b"esto no es sqlite" * 100)
+    def test_respaldo_antiguo_legitimo_se_acepta(self):
+        """Hecho con una versión anterior (solo migraciones hasta caja 0005): válido; `migrate` lo actualiza después."""
+        vieja = self.nueva("vieja.sqlite3", self.antigua)
+        self.poner_base(vieja, ["de antes"])
+        self.r.validar_respaldo(vieja)
+        self.r.restaurar(vieja)
+        self.assertEqual(self.notas(self.base), ["de antes"])
+
+    # ---- 2. solo caja_venta
+    def test_archivo_que_solo_tiene_caja_venta_se_rechaza(self):
+        falso = os.path.join(self.tmp.name, "falso.sqlite3")
+        self.sql(falso, "CREATE TABLE caja_venta (id INTEGER PRIMARY KEY, nota TEXT)", "INSERT INTO caja_venta (nota) VALUES ('x')")
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "migraciones"):
+            self.r.restaurar(falso)
+        self.assertBaseIntacta()
+
+    def test_base_ajena_o_vacia_se_rechaza(self):
         ajena = os.path.join(self.tmp.name, "ajena.sqlite3")
-        c = sqlite3.connect(ajena); c.execute("CREATE TABLE otra (x)"); c.commit(); c.close()
-        for malo in (basura, ajena, os.path.join(self.tmp.name, "noexiste.sqlite3")):
+        self.sql(ajena, "CREATE TABLE otra (x)")
+        vacia = os.path.join(self.tmp.name, "vacia.sqlite3")
+        self.sql(vacia, "CREATE TABLE django_migrations (id INTEGER PRIMARY KEY, app TEXT, name TEXT, applied TEXT)")
+        for malo in (ajena, vacia, os.path.join(self.tmp.name, "noexiste.sqlite3")):
             with self.assertRaises(self.r.ErrorRespaldo):
                 self.r.restaurar(malo)
+        self.assertBaseIntacta()
+
+    # ---- 3. corrupto
+    def test_archivo_corrupto_se_rechaza(self):
+        basura = os.path.join(self.tmp.name, "basura.sqlite3")
+        open(basura, "wb").write(b"esto no es sqlite" * 200)
+        with self.assertRaises(self.r.ErrorRespaldo):
+            self.r.restaurar(basura)
+        dañado = self.nueva("dañado.sqlite3")                          # una base real con páginas destruidas
+        with open(dañado, "r+b") as f:
+            f.seek(4096 * 3); f.write(b"\x00\xff" * 4000)
+        with self.assertRaises(self.r.ErrorRespaldo):
+            self.r.restaurar(dañado)
+        self.assertBaseIntacta()
+
+    # ---- 4. incompatible
+    def test_respaldos_incompatibles_se_rechazan(self):
+        futura = self.nueva("futura.sqlite3")
+        self.sql(futura, "INSERT INTO django_migrations (app, name, applied) VALUES ('caja', '0099_del_futuro', '2030-01-01')")
+        sin_columna = self.nueva("sin_columna.sqlite3")
+        self.sql(sin_columna, "ALTER TABLE caja_venta DROP COLUMN motivo_anulacion")
+        sin_tabla = self.nueva("sin_tabla.sqlite3")
+        self.sql(sin_tabla, "DROP TABLE caja_bloqueologin")
+        sin_usuarios = self.nueva("sin_usuarios.sqlite3")
+        self.sql(sin_usuarios, "DROP TABLE django_session")
+        esperado = {futura: "más nueva", sin_columna: "motivo_anulacion", sin_tabla: "caja_bloqueologin",
+                    sin_usuarios: "django_session"}
+        for ruta, texto in esperado.items():
+            with self.subTest(os.path.basename(ruta)), self.assertRaisesMessage(self.r.ErrorRespaldo, texto):
+                self.r.restaurar(ruta)
+        self.assertBaseIntacta()
+
+    # ---- 5. la base original permanece intacta si la restauración falla
+    def test_si_falla_la_restauracion_se_recupera_la_base_anterior(self):
+        from unittest import mock
+        bueno = self.nueva("bueno.sqlite3")
+        self.poner_base(bueno, ["restaurada"])
+        real = self.r._copiar
+        llamadas = []
+
+        def falla_al_reemplazar(origen, destino, *a, **k):
+            llamadas.append(1)
+            if len(llamadas) == 2:             # la 1.ª es la copia de seguridad; la 2.ª, el reemplazo
+                open(destino, "wb").write(b"base a medio escribir" * 500)      # deja la base rota
+                raise self.r.ErrorRespaldo("se cortó la luz")
+            return real(origen, destino, *a, **k)
+        with mock.patch.object(self.r, "_copiar", falla_al_reemplazar):
+            with self.assertRaisesMessage(self.r.ErrorRespaldo, "Se recuperó la base anterior"):
+                self.r.restaurar(bueno)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])                 # idéntica a la de antes
+        self.r.validar_respaldo(self.base)
+        self.assertEqual(len([r for r in self.r.listar() if "antes-de-restaurar" in r["nombre"]]), 1)   # copia previa se mantiene
+
+    def test_si_falla_la_api_de_sqlite_se_recupera_reemplazando_el_archivo(self):
+        from unittest import mock
+        bueno = self.nueva("bueno.sqlite3")
+        real = self.r._copiar
+        llamadas = []
+
+        def falla_siempre_tras_la_copia_previa(origen, destino, *a, **k):
+            llamadas.append(1)
+            if len(llamadas) >= 2:
+                raise self.r.ErrorRespaldo("la API de SQLite no responde")
+            return real(origen, destino, *a, **k)
+        with mock.patch.object(self.r, "_copiar", falla_siempre_tras_la_copia_previa):
+            with self.assertRaisesMessage(self.r.ErrorRespaldo, "Se recuperó la base anterior"):
+                self.r.restaurar(bueno)
         self.assertEqual(self.notas(self.base), ["uno", "dos"])
 
+    def test_si_tambien_falla_la_recuperacion_se_indica_la_copia_de_seguridad(self):
+        from unittest import mock
+        bueno = self.nueva("bueno.sqlite3")
+        real = self.r._copiar
+        llamadas = []
+
+        def todo_falla_tras_la_copia_previa(origen, destino, *a, **k):
+            llamadas.append(1)
+            if len(llamadas) >= 2:
+                raise self.r.ErrorRespaldo("disco no disponible")
+            return real(origen, destino, *a, **k)
+        with mock.patch.object(self.r, "_copiar", todo_falla_tras_la_copia_previa), \
+                mock.patch.object(self.r.shutil, "copyfile", side_effect=PermissionError("archivo en uso")):
+            with self.assertRaises(self.r.ErrorRespaldo) as e:
+                self.r.restaurar(bueno)
+        self.assertIn("NO se pudo recuperar", str(e.exception))
+        self.assertIn("antes-de-restaurar", str(e.exception))                   # dice dónde está la copia
+        copia = self.r.listar()[0]["ruta"]
+        self.assertEqual(self.notas(copia), ["uno", "dos"])
+
+    def test_restauracion_validada_despues_de_copiar(self):
+        """Si el reemplazo termina pero la base resultante no es válida, también se vuelve a la anterior."""
+        from unittest import mock
+        bueno = self.nueva("bueno.sqlite3")
+        validar = self.r.validar_respaldo
+        llamadas = []
+
+        def valida_pero_falla_la_final(ruta):
+            llamadas.append(str(ruta))
+            if len(llamadas) == 3:               # 1: archivo, 2: copia previa, 3: base ya reemplazada
+                raise self.r.ErrorRespaldo("quedó inconsistente")
+            return validar(ruta)
+        with mock.patch.object(self.r, "validar_respaldo", valida_pero_falla_la_final):
+            with self.assertRaisesMessage(self.r.ErrorRespaldo, "Se recuperó la base anterior"):
+                self.r.restaurar(bueno)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    # ---- comandos
     def test_comando_restaurar_pide_confirmacion(self):
         from unittest import mock
         from django.core.management.base import CommandError
@@ -1037,6 +1200,14 @@ class RespaldosTests(TestCase):
         self.poner_base(self.base, ["x"])
         call_command("restaurar", "ultimo", si=True, verbosity=0)
         self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_comando_restaurar_rechaza_un_archivo_invalido_con_mensaje(self):
+        from django.core.management.base import CommandError
+        falso = os.path.join(self.tmp.name, "falso.sqlite3")
+        self.sql(falso, "CREATE TABLE caja_venta (id INTEGER PRIMARY KEY)")
+        with self.assertRaises(CommandError):
+            call_command("restaurar", falso, si=True, verbosity=0)
+        self.assertBaseIntacta()
 
 
 class RespaldosWebTests(TestCase):
