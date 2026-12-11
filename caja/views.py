@@ -1,4 +1,5 @@
 import json
+import re
 from functools import wraps
 from datetime import datetime, timedelta
 
@@ -6,7 +7,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import TruncDate
@@ -168,11 +169,35 @@ def _calcular_descuento(subtotal, desc):
     return monto
 
 
+TOKEN_VALIDO = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def _respuesta_venta(v, repetida=False):
+    return JsonResponse({"url": f"/boleta/{v.pk}/?auto=1", "folio": v.pk, "repetida": repetida})
+
+
 @login_required
 @require_POST
 def crear_venta(request):
+    """Registra una venta. El «token» identifica el intento de cobro: si llega otra vez (doble clic, reintento
+    tras un corte de conexión) NO se crea una segunda venta: se devuelve la que ya se registró."""
     try:
         datos = json.loads(request.body)
+        token = datos.get("token")
+        if not isinstance(token, str) or not TOKEN_VALIDO.match(token):
+            raise PedidoInvalido("Falta el identificador del cobro. Actualiza la pantalla e inténtalo de nuevo.")
+    except (ValueError, AttributeError):
+        return JsonResponse({"error": "Pedido inválido"}, status=400)
+    except PedidoInvalido as e:
+        return JsonResponse({"error": str(e)}, status=400)
+
+    previa = Venta.objects.filter(token=token).first()
+    if previa:
+        if previa.cajero_id != request.user.id:
+            return JsonResponse({"error": "Ese identificador de cobro ya se usó. Actualiza la pantalla."}, status=409)
+        return _respuesta_venta(previa, repetida=True)
+
+    try:
         lineas = _armar_lineas(datos.get("items"))
         nota = str(datos.get("nota", ""))[:120]
         metodo = datos.get("metodo_pago")
@@ -186,14 +211,25 @@ def crear_venta(request):
         return JsonResponse({"error": str(e)}, status=400)
 
     config = Config.actual()
-    with transaction.atomic():
-        v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento)
-        for nombre, precio, cant, menu, contenido in lineas:
-            DetalleVenta.objects.create(venta=v, nombre=nombre, precio=precio, cantidad=cant, menu=menu,
-                                        contenido=contenido, codigo="")
-        v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct)
-        v.save()
-    return JsonResponse({"url": f"/boleta/{v.pk}/?auto=1"})
+    try:
+        with transaction.atomic():
+            # Dentro de la transacción: si otra petición con el mismo token se coló, se devuelve esa venta.
+            previa = Venta.objects.filter(token=token).first()
+            if previa:
+                return _respuesta_venta(previa, repetida=True)
+            v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento, token=token,
+                                     cajero=request.user)
+            for nombre, precio, cant, menu, contenido in lineas:
+                DetalleVenta.objects.create(venta=v, nombre=nombre, precio=precio, cantidad=cant, menu=menu,
+                                            contenido=contenido, codigo="")
+            v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct)
+            v.save()
+    except IntegrityError:        # carrera entre dos peticiones con el mismo token (otras bases de datos)
+        previa = Venta.objects.filter(token=token).first()
+        if previa:
+            return _respuesta_venta(previa, repetida=True)
+        raise
+    return _respuesta_venta(v)
 
 
 @login_required

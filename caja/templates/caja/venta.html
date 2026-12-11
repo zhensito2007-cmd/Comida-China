@@ -167,21 +167,45 @@ $("vaciar").onclick = () => {
   if (!carro.length) return;
   confirmar("Se quitarán todos los productos del pedido.", () => { carro = []; $("desc-valor").value = ""; $("paga-con").value = ""; dibujar(); }, {titulo: "¿Vaciar el pedido?", boton: "Vaciar"});
 };
+// Identifica este intento de cobro. Si se repite (doble clic, reintento tras un corte), el servidor devuelve
+// la venta ya registrada en vez de crear otra. Si el pedido cambia, el intento es otro y lleva otro token.
+let intento = null, cobrando = false;
+const tokenNuevo = () => {
+  const b = new Uint8Array(16);
+  (window.crypto && crypto.getRandomValues) ? crypto.getRandomValues(b) : b.forEach((_, i) => b[i] = Math.random() * 256);
+  return Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+};
 $("cobrar").onclick = async () => {
+  if (cobrando) return;
   ocultar();
   if (!carro.length) return mostrar("El pedido está vacío.");
   if (!metodo) return mostrar("Elige el método de pago.");
-  const r = await fetch("{% url 'crear_venta' %}", {
-    method: "POST",
-    headers: {"Content-Type": "application/json", "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value},
-    body: JSON.stringify({
-      items: carro.map(l => l.tipo === "m" ? {menu: l.id, cantidad: l.cantidad} : {id: l.id, variante: l.variante, cantidad: l.cantidad}),
-      nota: $("nota").value, metodo_pago: metodo,
-      descuento: {tipo: $("desc-tipo").value, valor: parseInt($("desc-valor").value) || 0},
-    }),
-  });
-  const d = await r.json();
-  if (r.ok) location.href = d.url; else mostrar(d.error || "No se pudo registrar la venta.");
+  const pedido = {
+    items: carro.map(l => l.tipo === "m" ? {menu: l.id, cantidad: l.cantidad} : {id: l.id, variante: l.variante, cantidad: l.cantidad}),
+    nota: $("nota").value, metodo_pago: metodo,
+    descuento: {tipo: $("desc-tipo").value, valor: parseInt($("desc-valor").value) || 0},
+  };
+  const firma = JSON.stringify(pedido);
+  if (!intento || intento.firma !== firma) intento = {firma, token: tokenNuevo()};
+  cobrando = true; $("cobrar").disabled = true; $("cobrar").textContent = "Registrando…";
+  const reintentar = "No se pudo confirmar si la venta quedó registrada (¿se cortó la conexión?). Pulsa «Cobrar» otra vez: si ya estaba registrada, no se duplicará.";
+  try {
+    const ctl = new AbortController(), corte = setTimeout(() => ctl.abort(), 20000);
+    const r = await fetch("{% url 'crear_venta' %}", {
+      method: "POST", signal: ctl.signal,
+      headers: {"Content-Type": "application/json", "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value},
+      body: JSON.stringify({...pedido, token: intento.token}),
+    });
+    clearTimeout(corte);
+    let d = null;
+    try { d = await r.json(); } catch (e) { /* respuesta que no es JSON */ }
+    if (r.ok && d && d.url) { location.href = d.url; return; }
+    if (d && d.error) { mostrar(d.error); if (r.status !== 409) { /* error de validación: no se registró nada */ } }
+    else mostrar(reintentar);
+  } catch (e) {
+    mostrar(reintentar);
+  }
+  cobrando = false; $("cobrar").disabled = false; $("cobrar").textContent = "Cobrar e imprimir";
 };
 dibujarProductos(); dibujar();
 </script>

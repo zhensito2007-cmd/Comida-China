@@ -14,15 +14,15 @@
   {% if folio %}<span class="ayuda" style="align-self:center">Buscando el folio {{ folio }} en todas las fechas.</span>{% endif %}
 </form>
 <div class="tarjeta tabla-caja"><table class="tabla apilable">
-  <thead><tr><th>N°</th><th>Fecha y hora</th><th>Productos y menús</th><th>Pago</th><th class="der">Descuento</th><th class="der">Total</th><th></th></tr></thead><tbody>
+  <thead><tr><th>N°</th><th>Fecha y hora</th><th>Productos y menús</th><th>Pago</th><th>Cajero</th><th class="der">Descuento</th><th class="der">Total</th><th></th></tr></thead><tbody>
   {% for v in pagina %}<tr>
     <td><b>#{{ v.pk }}</b></td><td>{{ v.fecha|date:"d-m-Y H:i" }}</td>
     <td>{{ v.resumen|truncatechars:80 }}{% if v.nota %}<div class="ayuda">{{ v.nota }}</div>{% endif %}</td>
-    <td>{{ v.metodo_nombre }}</td><td class="der">{% if v.descuento %}-{{ v.descuento|peso }}{% else %}—{% endif %}</td>
+    <td>{{ v.metodo_nombre }}</td><td>{{ v.cajero_nombre|default:"—" }}</td><td class="der">{% if v.descuento %}-{{ v.descuento|peso }}{% else %}—{% endif %}</td>
     <td class="der"><b>{{ v.total|peso }}</b></td>
     <td class="der"><a class="btn btn-secundario btn-chico" href="{% url 'boleta' v.pk %}">Ver detalle</a></td>
   </tr>
-  {% empty %}<tr><td colspan="7" class="vacio">No hay ventas con esos filtros.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="8" class="vacio">No hay ventas con esos filtros.</td></tr>{% endfor %}
 </tbody></table></div>
 {% if pagina.paginator.num_pages > 1 %}
 <div class="paginas">

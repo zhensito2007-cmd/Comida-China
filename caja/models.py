@@ -108,6 +108,11 @@ class Venta(models.Model):
         return self.anulada_en is not None
 
     @property
+    def cajero_nombre(self):
+        c = self.cajero
+        return (c.first_name or c.username) if c else ""
+
+    @property
     def subtotal_bruto(self):
         return self.total + self.descuento
 

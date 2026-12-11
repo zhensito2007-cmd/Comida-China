@@ -16,6 +16,11 @@ from .forms import motivo_bloqueo
 from .models import Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
 
+def _json(datos):
+    """Cuerpo de una venta; cada cobro lleva su propio token, como hace el navegador."""
+    return json.dumps({"token": __import__("uuid").uuid4().hex, **datos})
+
+
 class TotalesTests(TestCase):
     def test_iva_incluido_19(self):
         self.assertEqual(calcular_totales(11900, 19), (10000, 1900, 11900))
@@ -43,7 +48,7 @@ class VentaTests(TestCase):
         self.te = Producto.objects.create(codigo="006", nombre="Té", precio=1000)
 
     def post(self, items, nota=""):
-        return self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items, "nota": nota}),
+        return self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items, "nota": nota}),
                                 content_type="application/json")
 
     def test_requiere_login(self):
@@ -107,7 +112,7 @@ class PanelTests(TestCase):
         te = Producto.objects.create(codigo="006", nombre="Té", precio=1000)
         arroz = Producto.objects.create(codigo="004", nombre="Arroz", precio=4500)
         for items in ([{"id": te.id, "cantidad": 3}], [{"id": arroz.id, "cantidad": 1}, {"id": te.id, "cantidad": 1}]):
-            self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
+            self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
         r = self.client.get("/panel/")
         self.assertEqual((r.context["n"], r.context["total"], r.context["promedio"]), (2, 8500, 4250))
         self.assertEqual([(p["nombre"], p["c"]) for p in r.context["top"]], [("Té", 4), ("Arroz", 1)])
@@ -183,7 +188,7 @@ class ProductosCategoriasTests(TestCase):
         self.assertEqual(Producto.objects.count(), 1)
 
     def test_editar_producto_y_precio_no_cambia_ventas_viejas(self):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 2}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 2}]}),
                          content_type="application/json")
         r = self.client.post(f"/productos/{self.arroz.pk}/editar/",
                              {"nombre": "Arroz chaufa especial", "precio": "5000", "categoria": self.menu.pk,
@@ -211,7 +216,7 @@ class ProductosCategoriasTests(TestCase):
         self.arroz.refresh_from_db()
         self.assertFalse(self.arroz.activo)
         self.assertEqual(len(self.client.get("/venta/").context["productos"]), 0)
-        r = self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
+        r = self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
                              content_type="application/json")
         self.assertEqual(r.status_code, 400)
         self.assertEqual(Venta.objects.count(), 0)
@@ -220,7 +225,7 @@ class ProductosCategoriasTests(TestCase):
         self.assertTrue(self.arroz.activo)
 
     def test_eliminar_producto_conserva_ventas(self):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
                          content_type="application/json")
         self.client.post(f"/productos/{self.arroz.pk}/eliminar/")
         self.assertFalse(Producto.objects.exists())
@@ -273,7 +278,7 @@ class MenusTests(TestCase):
         return self.client.post("/menus/nuevo/", datos)
 
     def vender(self, items):
-        return self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
+        return self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
 
     # --- cálculo automático (ejemplos del encargo)
     def test_suma_de_componentes(self):
@@ -354,7 +359,7 @@ class MenusTests(TestCase):
     def test_venta_de_menu_guarda_contenido_y_precio_del_servidor(self):
         self.crear(filas=((1, 2), (2, 1), (4, 2)), precio_especial="15000")
         m = Menu.objects.get()
-        r = self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"menu": m.id, "cantidad": 2, "precio": 1}]}),
+        r = self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"menu": m.id, "cantidad": 2, "precio": 1}]}),
                              content_type="application/json")
         self.assertEqual(r.status_code, 200)
         v = Venta.objects.get(); d = v.detalles.get()
@@ -395,7 +400,7 @@ class VentasYComprobantesTests(TestCase):
         datos = {"items": items or [{"id": self.arroz.id, "cantidad": 2}, {"id": self.te.id, "cantidad": 2}],
                  "metodo_pago": "efectivo"}                      # subtotal 10.000
         datos.update(extra)
-        return self.client.post("/venta/crear/", json.dumps(datos), content_type="application/json")
+        return self.client.post("/venta/crear/", _json(datos), content_type="application/json")
 
     # --- método de pago
     def test_metodo_de_pago_es_obligatorio_y_valido(self):
@@ -593,7 +598,7 @@ class ConfiguracionTests(TestCase):
         c = Config.actual()
         self.assertEqual((c.nombre_negocio, c.papel, c.imp_vid, c.imp_pid), ("Dragón Rojo", "58", "04b8", "0e15"))
         p = Producto.objects.create(codigo="1", nombre="Té", precio=1000)
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
                          content_type="application/json")
         t = texto_boleta(Venta.objects.get(), Config.actual())
         for esperado in ("Dragón Rojo", "Sr. Li", "RUT: 76.123.456-7", "Av. 123", "Tel: +56 9 1111 2222", "hola@dragonrojo.cl", "¡Vuelva pronto!"):
@@ -621,7 +626,7 @@ class EstadisticasTests(TestCase):
         self.hoy = timezone.localdate()
 
     def vender(self, items, dias_atras=0, metodo="efectivo", **extra):
-        r = self.client.post("/venta/crear/", json.dumps({"items": items, "metodo_pago": metodo, **extra}),
+        r = self.client.post("/venta/crear/", _json({"items": items, "metodo_pago": metodo, **extra}),
                              content_type="application/json")
         v = Venta.objects.latest("id")
         Venta.objects.filter(pk=v.pk).update(fecha=timezone.now() - timedelta(days=dias_atras))
@@ -686,7 +691,7 @@ class CierreTests(TestCase):
         self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
 
     def vender(self, n=1, metodo="efectivo"):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": metodo, "items": [{"id": self.te.id, "cantidad": n}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": metodo, "items": [{"id": self.te.id, "cantidad": n}]}),
                          content_type="application/json")
 
     def cerrar(self, **extra):
@@ -868,7 +873,7 @@ class SeguridadYNavegacionTests(TestCase):
 
     def test_precio_del_navegador_se_ignora(self):
         self.client.login(username="mozo", password="x")
-        r = self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
+        r = self.client.post("/venta/crear/", _json({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
                                                           "metodo_pago": "efectivo"}), content_type="application/json")
         v = Venta.objects.order_by("-pk").first()
         self.assertEqual(v.total, 3000, r.content)
@@ -1101,3 +1106,113 @@ class MigracionDatosAntiguosTests(TransactionTestCase):
             self.assertEqual((v.total, v.metodo_pago, v.cajero, v.token, v.anulada), (100, "efectivo", None, None, False))
         finally:
             MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+
+class AntiDuplicadoTests(TestCase):
+    """T5: un mismo cobro (token) nunca crea dos ventas; el cajero queda registrado."""
+
+    def setUp(self):
+        self.ana = User.objects.create_user("ana", password="x", first_name="Ana")
+        self.client.login(username="ana", password="x")
+        self.te = Producto.objects.create(codigo="T1", nombre="Té", precio=1000)
+
+    def cobrar(self, token="a" * 32, cantidad=1, client=None, **extra):
+        datos = {"items": [{"id": self.te.id, "cantidad": cantidad}], "metodo_pago": "efectivo", **extra}
+        if token is not None:
+            datos["token"] = token
+        return (client or self.client).post("/venta/crear/", json.dumps(datos), content_type="application/json")
+
+    def test_mismo_token_devuelve_la_misma_venta(self):
+        r1, r2 = self.cobrar(), self.cobrar()
+        self.assertEqual((r1.status_code, r2.status_code), (200, 200))
+        self.assertEqual(Venta.objects.count(), 1)
+        self.assertEqual(r1.json()["url"], r2.json()["url"])
+        self.assertFalse(r1.json()["repetida"])
+        self.assertTrue(r2.json()["repetida"])
+
+    def test_tokens_distintos_son_ventas_distintas(self):
+        self.cobrar("a" * 32); self.cobrar("b" * 32)
+        self.assertEqual(Venta.objects.count(), 2)
+
+    def test_sin_token_o_con_token_invalido_no_se_registra(self):
+        for malo in (None, "", "corto", "x" * 100, "con espacios y &/%" + "a" * 20, 12345678901234567):
+            self.assertEqual(self.cobrar(malo).status_code, 400, malo)
+        self.assertEqual(Venta.objects.count(), 0)
+
+    def test_reintento_tras_corte_recupera_la_venta_aunque_el_catalogo_haya_cambiado(self):
+        r1 = self.cobrar()                                   # la respuesta "se pierde" en el cliente
+        self.te.activo = False; self.te.precio = 5000; self.te.save()
+        r2 = self.cobrar()                                   # el reintento no falla ni crea otra
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["url"], r1.json()["url"])
+        self.assertEqual(Venta.objects.get().total, 1000)
+
+    def test_un_error_de_validacion_no_consume_el_token(self):
+        self.assertEqual(self.cobrar(cantidad=0).status_code, 400)
+        self.assertEqual(self.cobrar(cantidad=2).status_code, 200)    # corregido el pedido, el mismo token sirve
+        self.assertEqual(Venta.objects.get().total, 2000)
+
+    def test_token_de_otro_usuario_no_se_reutiliza(self):
+        self.cobrar()
+        otro = User.objects.create_user("beto", password="x")
+        c = self.client_class(); c.login(username="beto", password="x")
+        self.assertEqual(self.cobrar(client=c).status_code, 409)
+        self.assertEqual(Venta.objects.count(), 1)
+
+    def test_peticion_que_llega_justo_en_medio_no_duplica(self):
+        from unittest import mock
+        from . import views
+        original = views._armar_lineas
+
+        def colada(items):                                    # otra petición con el mismo token termina mientras esta valida
+            Venta.objects.create(total=1000, token="a" * 32, cajero=self.ana, metodo_pago="efectivo")
+            return original(items)
+        with mock.patch.object(views, "_armar_lineas", colada):
+            r = self.cobrar()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["repetida"])
+        self.assertEqual(Venta.objects.count(), 1)
+
+    def test_se_registra_el_cajero_y_se_muestra(self):
+        self.cobrar()
+        v = Venta.objects.get()
+        self.assertEqual(v.cajero, self.ana)
+        self.assertIn("Atendió: Ana", texto_boleta(v, Config.actual()))
+        self.assertContains(self.client.get("/historial/"), "Ana")
+        self.assertContains(self.client.get(f"/boleta/{v.pk}/"), "atendió Ana")
+
+    def test_ventas_antiguas_sin_cajero_se_muestran_bien(self):
+        v = Venta.objects.create(total=100, neto=100, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=v, nombre="Algo", precio=100, cantidad=1)
+        self.assertNotIn("Atendió", texto_boleta(v, Config.actual()))
+        self.assertEqual(self.client.get("/historial/").status_code, 200)
+
+    def test_hilos_simultaneos_con_el_mismo_token_crean_una_sola_venta(self):
+        """Base de datos real en archivo y 6 peticiones a la vez con el mismo token."""
+        import subprocess, sys
+        codigo = """
+import threading, json, django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+call_command('migrate', verbosity=0)
+from django.contrib.auth.models import User
+from django.test import Client
+from caja.models import Producto, Venta
+User.objects.create_user('u', password='x')
+p = Producto.objects.create(codigo='T', nombre='Té', precio=1000)
+res = []
+def hilo():
+    c = Client(HTTP_HOST='localhost'); c.login(username='u', password='x')
+    r = c.post('/venta/crear/', json.dumps({'token': 'z' * 32, 'metodo_pago': 'efectivo', 'items': [{'id': p.id, 'cantidad': 1}]}), content_type='application/json')
+    res.append(r.status_code)
+    connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(6)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(sorted(res), Venta.objects.count())
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "[200, 200, 200, 200, 200, 200] 1")
