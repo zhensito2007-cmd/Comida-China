@@ -947,3 +947,121 @@ print(connection.cursor().execute('PRAGMA journal_mode').fetchone()[0], Venta.ob
                                env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), "wal 150 []")
+
+
+class RespaldosTests(TestCase):
+    """T3: respaldos y restauración sobre bases SQLite reales en carpetas temporales."""
+
+    def setUp(self):
+        from unittest import mock
+        from . import respaldos
+        self.r = respaldos
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = os.path.join(self.tmp.name, "pos.sqlite3")
+        self.carpeta = os.path.join(self.tmp.name, "respaldos")
+        self.poner_base(self.base, ["uno", "dos"])
+        for p in (mock.patch.dict(os.environ, {"RESPALDOS_DIR": self.carpeta}),
+                  mock.patch.object(respaldos, "base_actual", lambda: __import__("pathlib").Path(self.base))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poner_base(self, ruta, nombres):
+        c = sqlite3.connect(ruta)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("CREATE TABLE IF NOT EXISTS caja_venta (id INTEGER PRIMARY KEY, nota TEXT)")
+        c.execute("DELETE FROM caja_venta")
+        c.executemany("INSERT INTO caja_venta (nota) VALUES (?)", [(n,) for n in nombres])
+        c.commit(); c.close()
+
+    def notas(self, ruta):
+        c = sqlite3.connect(ruta)
+        try:
+            return [r[0] for r in c.execute("SELECT nota FROM caja_venta ORDER BY id")]
+        finally:
+            c.close()
+
+    def test_respaldo_es_una_copia_completa_y_verificada(self):
+        ruta = self.r.crear_respaldo("manual")
+        self.assertTrue(ruta.name.startswith("respaldo-") and ruta.name.endswith("-manual.sqlite3"))
+        self.assertEqual(self.notas(ruta), ["uno", "dos"])
+        self.assertEqual([n for n in os.listdir(self.carpeta) if not n.endswith(".sqlite3")], [])   # sin restos -wal/-shm/.parcial
+
+    def test_conserva_solo_los_ultimos_30(self):
+        for _ in range(33):
+            self.r.crear_respaldo("manual")
+        self.assertEqual(len(self.r.listar()), 30)
+
+    def test_respaldo_sin_base_da_error_claro(self):
+        os.remove(self.base)
+        with self.assertRaises(self.r.ErrorRespaldo):
+            self.r.crear_respaldo()
+
+    def test_restaurar_recupera_datos_y_protege_la_base_actual(self):
+        ruta = self.r.crear_respaldo("manual")
+        self.poner_base(self.base, ["alterada"])
+        seguridad = self.r.restaurar(ruta)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+        self.assertEqual(self.notas(seguridad), ["alterada"])          # la base previa quedó guardada
+
+    def test_restaurar_rechaza_archivos_invalidos_sin_tocar_la_base(self):
+        basura = os.path.join(self.tmp.name, "basura.sqlite3")
+        open(basura, "wb").write(b"esto no es sqlite" * 100)
+        ajena = os.path.join(self.tmp.name, "ajena.sqlite3")
+        c = sqlite3.connect(ajena); c.execute("CREATE TABLE otra (x)"); c.commit(); c.close()
+        for malo in (basura, ajena, os.path.join(self.tmp.name, "noexiste.sqlite3")):
+            with self.assertRaises(self.r.ErrorRespaldo):
+                self.r.restaurar(malo)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_comando_restaurar_pide_confirmacion(self):
+        from unittest import mock
+        from django.core.management.base import CommandError
+        ruta = self.r.crear_respaldo("manual")
+        self.poner_base(self.base, ["alterada"])
+        with mock.patch("builtins.input", return_value="no"):
+            with self.assertRaises(CommandError):
+                call_command("restaurar", str(ruta), verbosity=0)
+        self.assertEqual(self.notas(self.base), ["alterada"])           # cancelado: no cambió nada
+        with mock.patch("builtins.input", return_value="RESTAURAR"):
+            call_command("restaurar", str(ruta), verbosity=0)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_comando_restaurar_ultimo_y_respaldar(self):
+        call_command("respaldar", motivo="prueba", verbosity=0)
+        self.poner_base(self.base, ["x"])
+        call_command("restaurar", "ultimo", si=True, verbosity=0)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+
+class RespaldosWebTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+        cls.mozo = User.objects.create_user("mozo", password="x")
+
+    def test_boton_respaldar_solo_admin(self):
+        from unittest import mock
+        from pathlib import Path
+        with mock.patch("caja.respaldos.crear_respaldo", return_value=Path("respaldo-1.sqlite3")) as m:
+            self.client.login(username="mozo", password="x")
+            self.assertEqual(self.client.post("/configuracion/respaldar/").status_code, 403)
+            self.assertEqual(m.call_count, 0)
+            self.client.login(username="jefe", password="x")
+            r = self.client.post("/configuracion/respaldar/", follow=True)
+            self.assertContains(r, "Respaldo creado")
+            m.assert_called_once_with("manual")
+
+    def test_cerrar_caja_hace_respaldo_y_si_falla_el_cierre_igual_queda(self):
+        from unittest import mock
+        from pathlib import Path
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        self.client.login(username="jefe", password="x")
+        with mock.patch("caja.respaldos.crear_respaldo", return_value=Path("r.sqlite3")) as m:
+            self.client.post("/cierre/cerrar/", {"fondo_inicial": 0})
+            m.assert_called_once_with("cierre")
+        Venta.objects.create(neto=1, iva=0, total=500, metodo_pago="efectivo")
+        with mock.patch("caja.respaldos.crear_respaldo", side_effect=OSError("disco lleno")):
+            r = self.client.post("/cierre/cerrar/", {"fondo_inicial": 0}, follow=True)
+        self.assertContains(r, "no se pudo crear el respaldo")
+        self.assertEqual(Cierre.objects.count(), 2)

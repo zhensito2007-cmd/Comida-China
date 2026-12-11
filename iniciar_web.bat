@@ -6,6 +6,7 @@ call .venv\Scripts\activate
 pip install -q -r requirements-web.txt
 REM Modo producción: sin pantallas de error técnicas. La clave secreta se crea sola en .secret_key
 set DEBUG=0
+python manage.py respaldar --motivo inicio
 python manage.py migrate
 python manage.py collectstatic --noinput -v 0
 echo.

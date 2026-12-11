@@ -33,5 +33,6 @@ urlpatterns = [
     path("cierre/cerrar/", views_gestion.cierre_cerrar, name="cierre_cerrar"),
     path("cierre/<int:pk>/", views_gestion.cierre_detalle, name="cierre_detalle"),
     path("configuracion/", views_gestion.configuracion, name="configuracion"),
+    path("configuracion/respaldar/", views_gestion.respaldo_ahora, name="respaldo_ahora"),
     path("historial/", views.historial, name="historial"),
 ]

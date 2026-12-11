@@ -53,17 +53,21 @@ En Windows también puedes usar `iniciar_web.bat`.
 - *USB directo (ESC/POS)*: pon el Vendor ID y Product ID en Configuración. Solo funciona si Django corre en el PC que tiene la impresora conectada.
 
 **Uso en el local (producción)**
-```
-set DEBUG=0
-set SECRET_KEY=<una clave larga y aleatoria, guárdala>
-set ALLOWED_HOSTS=192.168.1.50,localhost     # la IP del PC de la caja
-python manage.py migrate
-python manage.py collectstatic --noinput
-python manage.py runserver 0.0.0.0:8000
-```
-- Con `DEBUG=0` el sistema se niega a arrancar si falta `SECRET_KEY`.
-- Si lo publicas con HTTPS (certificado): `HTTPS=1` y `CSRF_TRUSTED_ORIGINS=https://tu-dominio`.
-- Respaldo: copia el archivo `db.sqlite3` (cierra el programa antes o usa «Guardar como» con el servidor detenido).
-- `runserver` sirve para una red interna pequeña; para internet usa un servidor WSGI (gunicorn/waitress) detrás de HTTPS.
+
+Doble clic en `iniciar_web.bat`: arranca en modo producción (`DEBUG=0`), crea sola la clave secreta (archivo `.secret_key`, no se sube a GitHub; guárdala junto con tus respaldos), hace un respaldo, aplica migraciones y muestra las direcciones para entrar desde otros aparatos (`http://<IP-del-PC>:8000`).
+- **Red del local:** solo se aceptan `localhost`, el nombre y las IP de este computador (se detectan al iniciar; si la IP cambia, reinicia). No se usa `ALLOWED_HOSTS=*`. Para otros nombres: `set ALLOWED_HOSTS=caja.local,192.168.1.50`. Si Windows pregunta por el Firewall, permite solo la red **privada**.
+- Sin internet funciona igual: nada depende de servicios externos (internet solo hace falta para instalar).
+- Con HTTPS (certificado): `HTTPS=1` y `CSRF_TRUSTED_ORIGINS=https://tu-dominio`.
+- `runserver` sirve para una red interna pequeña; para algo más robusto usa un servidor WSGI (waitress/gunicorn).
+
+**Respaldos y restauración**
+- Se crean solos al iniciar el sistema y al cerrar la caja, y a mano en *Configuración → Respaldar ahora* o con `python manage.py respaldar`. Quedan en la carpeta `respaldos/` (los últimos 30). Son copias consistentes aunque el sistema esté en uso.
+- **Restaurar** (con el sistema web cerrado): `python manage.py restaurar ultimo` (o la ruta de un archivo). Pide que escribas `RESTAURAR` y, antes de reemplazar nada, guarda una copia de la base actual (`...-antes-de-restaurar.sqlite3`). Un archivo dañado o que no sea de este sistema se rechaza sin tocar la base.
+- **Copias externas (importante):** la carpeta `respaldos/` está en el mismo computador; si este se daña o lo roban, se pierde todo junto. Copia esa carpeta fuera del PC con regularidad:
+  - a un pendrive o disco externo (idealmente uno que se guarde fuera del local), o
+  - a una carpeta sincronizada de la nube (Google Drive, OneDrive), o
+  - automático en Windows (Programador de tareas, cada noche): `robocopy "C:\ruta\Comida-China\respaldos" "E:\respaldos-pos" /E /XO`
+  - Los respaldos contienen ventas y cuentas de usuario: guárdalos donde solo tú accedas.
+  - Para recuperar en otro PC: instala el sistema, copia un respaldo y usa `restaurar`.
 
 Pruebas: `python manage.py test`.

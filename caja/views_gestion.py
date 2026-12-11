@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import reportes
+from . import reportes, respaldos
 from .forms import CierreForm, ConfigForm, UsuarioForm, motivo_bloqueo
 from .models import Cierre, Config, Venta
 from .views import _fecha, _modal, admin_requerido
@@ -111,6 +111,10 @@ def cierre_cerrar(request):
             nota=form.cleaned_data["nota"])
         ventas.update(cierre=c)
     messages.success(request, f"Caja cerrada: cierre N° {c.pk}.")
+    try:
+        respaldos.crear_respaldo("cierre")
+    except Exception as e:     # el cierre ya quedó guardado; solo se avisa
+        messages.warning(request, f"El cierre se guardó, pero no se pudo crear el respaldo automático: {e}")
     return redirect("cierre_detalle", pk=c.pk)
 
 
@@ -128,4 +132,16 @@ def configuracion(request):
         form.save()
         messages.success(request, "Configuración guardada. Los próximos comprobantes usarán estos datos.")
         return redirect("configuracion")
-    return render(request, "caja/configuracion.html", {"form": form}, status=422 if request.method == "POST" else 200)
+    return render(request, "caja/configuracion.html", {"form": form, "respaldos": respaldos.listar()[:8]},
+                  status=422 if request.method == "POST" else 200)
+
+
+@admin_requerido
+@require_POST
+def respaldo_ahora(request):
+    try:
+        ruta = respaldos.crear_respaldo("manual")
+        messages.success(request, f"Respaldo creado: {ruta.name}")
+    except respaldos.ErrorRespaldo as e:
+        messages.error(request, f"No se pudo respaldar: {e}")
+    return redirect("configuracion")
