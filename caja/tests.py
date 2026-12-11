@@ -1767,3 +1767,24 @@ class LoginSeguroTests(TestCase):
         self.assertEqual(settings.SESSION_COOKIE_AGE, 12 * 3600)
         r = self.entrar(clave="Clave-correcta-1")
         self.assertEqual(r.cookies["sessionid"]["max-age"], 12 * 3600)
+
+
+class TokenPersistenteEnPantallaTests(TestCase):
+    """T3: la pantalla guarda el token pendiente en sessionStorage (el comportamiento en el navegador se
+    comprueba a mano; ver README, «Pruebas manuales»). Aquí se verifica lo que aporta el servidor."""
+
+    def setUp(self):
+        self.ana = User.objects.create_user("ana", password="x")
+        self.client.login(username="ana", password="x")
+
+    def test_la_pantalla_trae_el_codigo_de_persistencia_y_el_usuario(self):
+        r = self.client.get("/venta/")
+        self.assertContains(r, "sessionStorage")
+        self.assertContains(r, 'CLAVE_COBRO = "cobro-pendiente"')
+        self.assertContains(r, f"USUARIO = {self.ana.pk};")         # un token guardado por otro usuario no se reutiliza
+        self.assertContains(r, "olvidarIntento()")
+
+    def test_aviso_cuando_el_cobro_ya_estaba_registrado(self):
+        v = Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo", cajero=self.ana)
+        self.assertContains(self.client.get(f"/boleta/{v.pk}/?auto=1&repetida=1"), "Este cobro ya estaba registrado")
+        self.assertNotContains(self.client.get(f"/boleta/{v.pk}/?auto=1"), "Este cobro ya estaba registrado")

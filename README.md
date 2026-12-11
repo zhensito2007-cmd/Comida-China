@@ -60,7 +60,16 @@ Doble clic en `iniciar_web.bat`: arranca en modo producción (`DEBUG=0`), crea s
   - Los respaldos contienen ventas y cuentas de usuario: guárdalos donde solo tú accedas.
   - Para recuperar en otro PC: instala el sistema, copia un respaldo y usa `restaurar`.
 
-Pruebas: `python manage.py test`.
+Pruebas automáticas: `python manage.py test`.
+
+**Pruebas manuales en el navegador** (lo que las pruebas automáticas no pueden ver: el token de cobro guardado en `sessionStorage`)
+1. Entra a *Nueva venta*, agrega un producto y elige «Efectivo».
+2. Abre las herramientas del navegador (F12) → pestaña *Network* → marca **Offline**.
+3. Pulsa *Cobrar*: aparece «No se pudo confirmar si la venta quedó registrada…». En *Application* (Chrome) o *Storage* (Firefox) → *Session Storage* → verás la clave `cobro-pendiente` con un `token`.
+4. Recarga la página (F5): la clave `cobro-pendiente` sigue ahí. Desmarca **Offline**, arma el **mismo** pedido y pulsa *Cobrar*: se registra una sola venta (si la primera ya había llegado al servidor, se abre esa misma con el aviso «Este cobro ya estaba registrado»). Revisa en *Boletas e historial* que no hay duplicadas.
+5. Repite 1–3, pero antes de cobrar de nuevo **cambia el pedido** (otra cantidad): el `token` guardado cambia (es otra venta).
+6. Después de cualquier venta registrada, la clave `cobro-pendiente` desaparece.
+7. Un token guardado por otro usuario, o de más de 30 minutos, no se reutiliza.
 
 ## Versión de escritorio (LEGADO, congelada)
 > `pos.py` ya **no se desarrolla**: no recibe mejoras ni correcciones. Todo lo nuevo (anulaciones, cajeros, respaldos, seguridad, etc.) está solo en la versión web. Se conserva como referencia y para importar sus datos (`python manage.py importar_pos_db pos.db`).

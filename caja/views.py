@@ -256,6 +256,7 @@ def boleta(request, pk):
     return render(request, "caja/boleta.html", {
         "venta": v, "texto": texto_boleta(v, config), "papel": config.papel,
         "auto": request.GET.get("auto") == "1" and not v.anulada,
+        "repetida": request.GET.get("repetida") == "1",
         "usb": bool(config.imp_vid and config.imp_pid),
     })
 
