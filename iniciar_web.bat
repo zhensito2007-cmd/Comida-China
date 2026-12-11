@@ -4,7 +4,8 @@ cd /d %~dp0
 if not exist .venv python -m venv .venv
 call .venv\Scripts\activate
 pip install -q -r requirements-web.txt
-REM Modo producción: sin pantallas de error técnicas. La clave secreta se crea sola en .secret_key
+REM Modo LOCAL con DEBUG=0 (sin pantallas de error técnicas). La clave secreta se crea sola en .secret_key
+REM OJO: runserver NO es un servidor de produccion; sirve para un local con pocos aparatos en su red interna.
 set DEBUG=0
 python manage.py respaldar --motivo inicio
 python manage.py migrate
