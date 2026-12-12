@@ -832,6 +832,30 @@ class SeguridadYNavegacionTests(TestCase):
         self.assertEqual(self.client.post("/cierre/cerrar/").status_code, 403)
         self.assertEqual(self.client.get("/admin/").status_code, 302)
 
+    def _todas_las_rutas(self):
+        """(nombre, url) de CADA ruta de caja.urls, sin lista escrita a mano: una ruta nueva entra sola."""
+        from django.urls import reverse
+        from . import urls as urls_caja
+        return [(p.name, reverse(p.name, kwargs={"pk": 1} if "pk" in p.pattern.converters else {}))
+                for p in urls_caja.urlpatterns]
+
+    def test_todas_las_rutas_exigen_sesion_y_las_de_administracion_rechazan_al_trabajador(self):
+        libres_para_trabajador = {"inicio", "venta", "crear_venta", "boleta", "imprimir_usb", "historial"}
+        rutas = self._todas_las_rutas()
+        self.assertGreaterEqual(len(rutas), 30)
+        self.client.logout()
+        for nombre, url in rutas:                                        # anónimo: nunca entra, ni por GET ni por POST
+            for metodo in (self.client.get, self.client.post):
+                r = metodo(url)
+                self.assertEqual(r.status_code, 302, f"{metodo.__name__} {url}")
+                self.assertTrue(r["Location"].startswith("/login/"), f"{metodo.__name__} {url}")
+        self.client.login(username="mozo", password="x")
+        for nombre, url in rutas:
+            if nombre in libres_para_trabajador:
+                continue
+            for metodo in (self.client.get, self.client.post):           # trabajador: 403 en toda la administración
+                self.assertEqual(metodo(url).status_code, 403, f"{metodo.__name__} {nombre} {url}")
+
     def test_administrador_abre_todas_las_secciones(self):
         self.client.login(username="jefe", password="x")
         for ruta in self.rutas():
