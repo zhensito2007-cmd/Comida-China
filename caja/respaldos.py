@@ -3,6 +3,9 @@ no se copia el archivo a mano) y restauración que protege antes la base actual.
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -158,6 +161,25 @@ def crear_respaldo(motivo="manual"):
     return destino
 
 
+def probar_migraciones(ruta):
+    """Aplica las migraciones pendientes sobre una COPIA temporal del respaldo (nada más se toca) y lanza
+    ErrorRespaldo si fallan. Cubre lo que el examen del esquema no puede ver (migraciones que solo alteran
+    campos o mueven datos): así un respaldo que luego no podría migrarse nunca reemplaza la base actual."""
+    with tempfile.TemporaryDirectory() as d:
+        copia = Path(d) / "prueba.sqlite3"
+        _copiar(ruta, copia, un_solo_archivo=True)
+        try:
+            r = subprocess.run([sys.executable, str(Path(settings.BASE_DIR) / "manage.py"), "migrate", "--noinput", "-v0"],
+                               capture_output=True, text=True, timeout=300, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": str(copia)})
+        except (OSError, subprocess.SubprocessError) as e:
+            raise ErrorRespaldo(f"No se pudo comprobar que el respaldo se pueda actualizar ({e}). No se restauró nada.")
+    if r.returncode != 0:
+        detalle = (r.stderr.strip().splitlines() or ["sin detalle"])[-1][:200]
+        raise ErrorRespaldo("El respaldo no se puede actualizar a esta versión del sistema (fallaron las migraciones "
+                            f"pendientes en una copia de prueba: {detalle}). No se restauró nada.")
+
+
 def _recuperar(seguridad, destino):
     """Devuelve la base anterior. Primero con la API de SQLite; si la base quedó tan rota que ni eso sirve,
     reemplaza el archivo completo por la copia de seguridad (que es un único archivo autocontenido)."""
@@ -181,6 +203,7 @@ def restaurar(archivo):
     if not archivo.is_file():
         raise ErrorRespaldo(f"No existe el archivo {archivo}")
     validar_respaldo(archivo)                  # si no pasa, no se toca nada
+    probar_migraciones(archivo)                # ni si sus migraciones pendientes no se pueden aplicar
     destino = base_actual()
     existia = destino.is_file()
     seguridad = crear_respaldo("antes-de-restaurar") if existia else None

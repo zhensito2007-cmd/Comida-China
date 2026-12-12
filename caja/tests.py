@@ -1145,17 +1145,50 @@ class RespaldosTests(TestCase):
         self.r.validar_respaldo(self.completa)
         self.r.validar_respaldo(self.antigua)
 
+    # ---- 4c. migraciones que eliminan o alteran objetos (límite del examen del esquema)
+    def test_migracion_que_elimina_una_columna_sin_registro_se_detecta(self):
+        """contenttypes.0002 elimina django_content_type.name. Aun dejando el historial consistente (sin las
+        migraciones que dependen de ella) se rechaza: el historial dice que la columna debería existir."""
+        c = sqlite3.connect(self.completa)
+        cadena = c.execute("SELECT name FROM django_migrations WHERE app='auth' AND name >= '0006'").fetchall()
+        c.close()
+        ruta = self._sin_registro("sin_remove.sqlite3", ("contenttypes", "0002_remove_content_type_name"),
+                                  *[("auth", n) for (n,) in cadena])
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "django_content_type.name"):
+            self.r.validar_respaldo(ruta)
+
+    def test_limite_conocido_migracion_que_solo_altera_no_se_detecta_por_esquema(self):
+        """auth.0012 solo altera un campo: sin registro no queda objeto sobrante, así que el examen del esquema no
+        puede verlo (límite documentado). Lo cubre probar_migraciones, que aplica las pendientes en una copia."""
+        ruta = self._sin_registro("sin_alter.sqlite3", ("auth", "0012_alter_user_first_name_max_length"))
+        self.r.validar_respaldo(ruta)                      # se acepta: no hay forma fiable de rechazarla por esquema
+        self.r.probar_migraciones(ruta)                    # y se comprueba que sus migraciones pendientes sí se aplican
+
+    def test_probar_migraciones_no_modifica_el_respaldo_ni_la_base_actual(self):
+        vieja = self.nueva("vieja.sqlite3", self.antigua)
+        antes = open(vieja, "rb").read()
+        self.r.probar_migraciones(vieja)
+        self.assertEqual(open(vieja, "rb").read(), antes)               # el respaldo queda byte a byte igual
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_si_las_migraciones_pendientes_fallan_no_se_toca_nada(self):
+        from unittest import mock
+        falla = mock.Mock(returncode=1, stderr="Traceback...\nsqlite3.OperationalError: no such column: x")
+        bueno = self.nueva("bueno.sqlite3")
+        with mock.patch.object(self.r.subprocess, "run", return_value=falla):
+            with self.assertRaisesMessage(self.r.ErrorRespaldo, "no se puede actualizar"):
+                self.r.restaurar(bueno)
+        self.assertBaseIntacta()                                        # sin reemplazo y sin copia previa
+
     # ---- 5. la base original permanece intacta si la restauración falla
     def test_si_falla_la_restauracion_se_recupera_la_base_anterior(self):
         from unittest import mock
         bueno = self.nueva("bueno.sqlite3")
         self.poner_base(bueno, ["restaurada"])
         real = self.r._copiar
-        llamadas = []
 
         def falla_al_reemplazar(origen, destino, *a, **k):
-            llamadas.append(1)
-            if len(llamadas) == 2:             # la 1.ª es la copia de seguridad; la 2.ª, el reemplazo
+            if os.path.abspath(destino) == os.path.abspath(self.base):      # el reemplazo (no la copia de seguridad ni la prueba)
                 open(destino, "wb").write(b"base a medio escribir" * 500)      # deja la base rota
                 raise self.r.ErrorRespaldo("se cortó la luz")
             return real(origen, destino, *a, **k)
@@ -1170,11 +1203,9 @@ class RespaldosTests(TestCase):
         from unittest import mock
         bueno = self.nueva("bueno.sqlite3")
         real = self.r._copiar
-        llamadas = []
 
         def falla_siempre_tras_la_copia_previa(origen, destino, *a, **k):
-            llamadas.append(1)
-            if len(llamadas) >= 2:
+            if os.path.abspath(destino) == os.path.abspath(self.base):      # todo lo que escriba sobre la base actual falla
                 raise self.r.ErrorRespaldo("la API de SQLite no responde")
             return real(origen, destino, *a, **k)
         with mock.patch.object(self.r, "_copiar", falla_siempre_tras_la_copia_previa):
@@ -1186,11 +1217,9 @@ class RespaldosTests(TestCase):
         from unittest import mock
         bueno = self.nueva("bueno.sqlite3")
         real = self.r._copiar
-        llamadas = []
 
         def todo_falla_tras_la_copia_previa(origen, destino, *a, **k):
-            llamadas.append(1)
-            if len(llamadas) >= 2:
+            if os.path.abspath(destino) == os.path.abspath(self.base):      # todo lo que escriba sobre la base actual falla
                 raise self.r.ErrorRespaldo("disco no disponible")
             return real(origen, destino, *a, **k)
         with mock.patch.object(self.r, "_copiar", todo_falla_tras_la_copia_previa), \
