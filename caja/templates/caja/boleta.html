@@ -18,6 +18,7 @@
 {% block content %}
 <div class="cabecera"><div><h1>Venta N° {{ venta.pk }}</h1>
   <p>{{ venta.fecha|date:"d-m-Y H:i" }} · {{ venta.metodo_nombre }}{% if venta.cajero_nombre %} · atendió {{ venta.cajero_nombre }}{% endif %} · comprobante interno (no es boleta tributaria)</p></div></div>
+{% if repetida %}<div class="tarjeta noprint" style="margin-bottom:12px"><b>Este cobro ya estaba registrado</b> (venta N° {{ venta.pk }}): no se creó otra. Si era un pedido nuevo, vuelve a cobrarlo.</div>{% endif %}
 {% if venta.anulada %}<div class="alerta noprint"><b>Venta anulada</b> el {{ venta.anulada_en|date:"d-m-Y H:i" }}{% if venta.anulada_por %} por {{ venta.anulada_por.first_name|default:venta.anulada_por.username }}{% endif %}.
   Motivo: {{ venta.motivo_anulacion }}. No cuenta en totales, estadísticas ni cierre.</div>{% endif %}
 <div class="acciones noprint">

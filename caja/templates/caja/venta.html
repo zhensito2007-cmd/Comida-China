@@ -170,8 +170,21 @@ $("vaciar").onclick = () => {
   if (!carro.length) return;
   confirmar("Se quitarán todos los productos del pedido.", () => { carro = []; if ($("desc-valor")) $("desc-valor").value = ""; $("paga-con").value = ""; dibujar(); }, {titulo: "¿Vaciar el pedido?", boton: "Vaciar"});
 };
-// Identifica este intento de cobro. Si se repite (doble clic, reintento tras un corte), el servidor devuelve
-// la venta ya registrada en vez de crear otra. Si el pedido cambia, el intento es otro y lleva otro token.
+// Identifica este intento de cobro. Si se repite (doble clic, reintento tras un corte, recarga de la página), el
+// servidor devuelve la venta ya registrada en vez de crear otra. Si el pedido cambia, el intento es otro y lleva otro
+// token. El token pendiente se guarda en sessionStorage (solo esta pestaña): sobrevive a una recarga y se borra apenas
+// hay una respuesta definitiva del servidor (venta registrada o rechazada), así nunca se reutiliza en otra venta.
+const CLAVE_COBRO = "cobro-pendiente", VIGENCIA_MS = 30 * 60 * 1000, USUARIO = {{ user.pk }};
+// Devuelve el intento guardado, null si no hay uno utilizable (de otro usuario, vencido o inexistente) o
+// undefined si el navegador no deja usar sessionStorage (entonces solo se usa la memoria de esta página).
+const leerIntento = () => {
+  try {
+    const x = JSON.parse(sessionStorage.getItem(CLAVE_COBRO));
+    return x && x.usuario === USUARIO && Date.now() - x.creado < VIGENCIA_MS ? x : null;
+  } catch (e) { return undefined; }
+};
+const guardarIntento = x => { try { sessionStorage.setItem(CLAVE_COBRO, JSON.stringify(x)); } catch (e) { /* sin almacenamiento: queda solo en memoria */ } };
+const olvidarIntento = () => { try { sessionStorage.removeItem(CLAVE_COBRO); } catch (e) {} };
 let intento = null, cobrando = false;
 const tokenNuevo = () => {
   const b = new Uint8Array(16);
@@ -189,7 +202,12 @@ $("cobrar").onclick = async () => {
     descuento: {tipo: descTipo(), valor: descValor()},
   };
   const firma = JSON.stringify(pedido);
-  if (!intento || intento.firma !== firma) intento = {firma, token: tokenNuevo()};
+  const guardado = leerIntento();
+  if (guardado !== undefined) intento = guardado;           // lo guardado manda (puede venir de antes de recargar)
+  if (!intento || intento.firma !== firma || Date.now() - intento.creado >= VIGENCIA_MS) {
+    intento = {firma, token: tokenNuevo(), usuario: USUARIO, creado: Date.now()};     // pedido distinto = cobro distinto
+  }
+  guardarIntento(intento);
   cobrando = true; $("cobrar").disabled = true; $("cobrar").textContent = "Registrando…";
   const reintentar = "No se pudo confirmar si la venta quedó registrada (¿se cortó la conexión?). Pulsa «Cobrar» otra vez: si ya estaba registrada, no se duplicará.";
   try {
@@ -202,9 +220,13 @@ $("cobrar").onclick = async () => {
     clearTimeout(corte);
     let d = null;
     try { d = await r.json(); } catch (e) { /* respuesta que no es JSON */ }
-    if (r.ok && d && d.url) { location.href = d.url; return; }
-    if (d && d.error) { mostrar(d.error); if (r.status !== 409) { /* error de validación: no se registró nada */ } }
-    else mostrar(reintentar);
+    if (r.ok && d && d.url) {                                // venta registrada (nueva o recuperada)
+      olvidarIntento(); intento = null;
+      location.href = d.url + (d.repetida ? "&repetida=1" : "");
+      return;
+    }
+    if (d && d.error) { olvidarIntento(); intento = null; mostrar(d.error); }   // rechazada: no se registró nada
+    else mostrar(reintentar);                                // sin respuesta clara: se conserva el token para reintentar
   } catch (e) {
     mostrar(reintentar);
   }
