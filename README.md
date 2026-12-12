@@ -20,7 +20,7 @@ Misma idea del POS, pero como página: se usa desde el navegador del computador 
 - *Personal y usuarios* (admin): crear, editar, activar/desactivar. No puedes quitarte el rol ni desactivarte, y siempre queda un administrador activo.
 - *Estadísticas y reportes* (admin): ingresos por día/semana/mes, métodos de pago, productos y menús más vendidos.
 - *Cierre de caja* (admin): resumen de las ventas aún sin cerrar, fondo inicial, efectivo esperado (fondo + ventas en efectivo) y diferencia con lo contado. Cada cierre queda guardado y se puede imprimir.
-- *Configuración* (admin): datos del negocio, IVA, ancho de papel e impresora USB.
+- *Configuración* (admin): datos del negocio, **moneda e impuesto** (ver abajo), ancho de papel e impresora USB.
 
 **Roles**: *Administrador* (usuario «Staff») accede a todo, da descuentos y anula ventas; *Trabajador* solo a Nueva venta y Boletas e historial.
 
@@ -45,6 +45,13 @@ Abre http://localhost:8000, entra y crea a los trabajadores en *Personal y usuar
 trabajador solo ve *Nueva venta* y *Boletas e historial*). Los datos del negocio (nombre, dirección, IVA, ancho de
 papel, impresora) se cambian en *Configuración*.
 En Windows también puedes usar `iniciar_web.bat` (se detiene y muestra el error si algo falla, en vez de arrancar a medias).
+
+**Configurar para tu negocio y tu país** (*Configuración → Moneda e impuesto*; nada está fijo a Chile ni a un restaurante)
+- *Moneda*: símbolo (`$`, `S/`, `€`, `US$`…), si va antes o después del monto y el separador de miles. Los montos son enteros (sin centavos).
+- *Impuesto*: nombre (IVA, IGV, ITBIS, Sales tax…), porcentaje (0 = no mostrar) y si **los precios ya lo incluyen** o **se suma** al precio al cobrar. Cada venta guarda el impuesto con que se hizo: cambiar la configuración después no altera las ventas ni los comprobantes ya emitidos.
+- *Identificación fiscal*: el número y cómo se llama en tu país (RUT, NIT, RFC, CUIT, RUC, EIN…).
+- Ejemplos (solo ilustran los campos; confirma las reglas de tu país): Chile `$`, IVA 19 % incluido · Perú `S/` después del monto, IGV 18 % incluido · Estados Unidos `$`, Sales tax del estado, **no** incluido.
+- *Productos*: cada uno tiene un código (puede ser el de barras o uno propio, hasta 20 caracteres), categoría y una variante opcional; la pantalla de ventas los busca por nombre o por código. Para probar con datos de ejemplo: `python manage.py cargar_ejemplo --tipo cafeteria` (o `minimarket`, `comida-china`).
 
 **Impresión de la boleta**
 - *Navegador*: botón "Imprimir", sirve con cualquier impresora instalada (la hoja sale a 58 u 80 mm según Configuración).
@@ -79,8 +86,9 @@ Pruebas automáticas: `python manage.py test` (en Linux pasan todas; en Windows 
   no modifique la original.
 - Solo se registran el usuario y la fecha de las anulaciones y los cierres; el resto de operaciones administrativas
   (usuarios, configuración, productos) no tiene bitácora.
-- Genérico por hacer: moneda/país configurables (hoy pesos enteros e IVA incluido), «ID fiscal» en vez de RUT, lector de códigos
-  de barras, cantidades decimales, más variantes de producto, plantillas de comprobante.
+- Genérico por hacer: montos con centavos y cantidades decimales (hoy todo es entero; cambiarlo exige convertir los datos
+  existentes), agregar al carro con un lector de códigos de barras (la búsqueda por código existe; el «Enter para agregar» y
+  la prueba con un lector real no), más variantes de producto, plantillas de comprobante.
 - Rendimiento: las listas grandes (p. ej. `/productos/` sin paginar, filtros por fecha sin índice) se miden bien hasta unos miles
   de ventas; con decenas de miles las estadísticas y el panel tardan más de un segundo.
 - Solo interfaz en español. `runserver` es un modo local, no producción (ver arriba).

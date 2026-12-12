@@ -32,7 +32,7 @@
 <div class="cabecera"><div><h1>Nueva venta</h1><p>Busca o toca los productos para armar el pedido.</p></div></div>
 <div class="pos">
   <section>
-    <input type="text" id="buscar" class="buscar" placeholder="Buscar producto o menú…" autocomplete="off">
+    <input type="text" id="buscar" class="buscar" placeholder="Buscar por nombre o código…" autocomplete="off">
     <div class="chips" id="tabs"></div>
     <div class="grid" id="grid"></div>
   </section>
@@ -113,7 +113,7 @@ function dibujarProductos() {
   if (verMenus) menus.filter(m => !q || coincide(m.nombre)).forEach(m => {
     grid.appendChild(tarjeta("menu", m.nombre, m.contenido.join(" · ") + (m.ahorro ? "  (ahorras " + fmt(m.ahorro) + ")" : ""), m.precio, () => agregar(m.id, false, "m"))); n++;
   });
-  if (verProds) productos.filter(p => q ? coincide(p.nombre) : (!categoria || p.categoria === categoria)).forEach(p => {
+  if (verProds) productos.filter(p => q ? (coincide(p.nombre) || coincide(p.codigo)) : (!categoria || p.categoria === categoria)).forEach(p => {
     grid.appendChild(tarjeta("", p.nombre, "", p.precio, () => agregar(p.id, false))); n++;
     if (p.var_nombre && p.var_precio !== null) { grid.appendChild(tarjeta("", p.nombre, p.var_nombre, p.var_precio, () => agregar(p.id, true))); n++; }
   });

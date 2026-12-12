@@ -2182,3 +2182,24 @@ class ImpuestoConfigurableTests(TestCase):
         r = self.client.get("/venta/")
         for esperado in ('"pct10": 195', '"incluido": false', '"nombre": "IGV"'):
             self.assertContains(r, esperado)
+
+
+class CargarEjemploTests(TestCase):
+    def test_cada_tipo_carga_sus_productos_y_es_repetible(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        for tipo, muestra in (("comida-china", "Arroz chaufa"), ("cafeteria", "Cappuccino"), ("minimarket", "Leche entera 1 L")):
+            call_command("cargar_ejemplo", "--tipo", tipo, stdout=__import__("io").StringIO())
+            self.assertTrue(Producto.objects.filter(nombre=muestra).exists(), tipo)
+        total = Producto.objects.count()
+        call_command("cargar_ejemplo", "--tipo", "cafeteria", stdout=__import__("io").StringIO())
+        self.assertEqual(Producto.objects.count(), total)                       # no duplica
+        self.assertTrue(all(p.categoria and len(p.codigo) <= 20 for p in Producto.objects.all()))
+        with self.assertRaises(CommandError):
+            call_command("cargar_ejemplo", "--tipo", "inexistente")
+
+    def test_sin_tipo_sigue_cargando_los_de_siempre(self):
+        from django.core.management import call_command
+        call_command("cargar_ejemplo", stdout=__import__("io").StringIO())
+        self.assertEqual(Producto.objects.count(), 7)
+        self.assertTrue(Producto.objects.filter(nombre="Arroz chaufa").exists())
