@@ -1,4 +1,5 @@
 {% extends "caja/base.html" %}
+{% load formato %}
 {% block title %}Nueva venta{% endblock %}
 {% block head %}
 <style>
@@ -39,15 +40,15 @@
     <h2>Pedido</h2>
     <div id="lineas"></div>
     <div class="calculo">
-      <div class="fila-calc"><span>Subtotal</span><b id="subtotal">$0</b></div>
+      <div class="fila-calc"><span>Subtotal</span><b id="subtotal">{{ 0|peso:config_negocio }}</b></div>
       {% if puede_descontar %}
       <div class="fila-calc"><span>Descuento</span>
-        <span class="desc-ctl"><select id="desc-tipo" aria-label="Tipo de descuento"><option value="monto">$</option><option value="porcentaje">%</option></select>
+        <span class="desc-ctl"><select id="desc-tipo" aria-label="Tipo de descuento"><option value="monto">{{ config_negocio.moneda_simbolo }}</option><option value="porcentaje">%</option></select>
         <input type="number" id="desc-valor" min="0" placeholder="0" aria-label="Valor del descuento"></span></div>
       <div class="fila-calc" id="fila-desc" style="display:none"><span class="ayuda">Descuento aplicado</span><b id="desc-monto"></b></div>
       {% endif %}
     </div>
-    <div class="total"><span>Total</span><span id="total">$0</span></div>
+    <div class="total"><span>Total</span><span id="total">{{ 0|peso:config_negocio }}</span></div>
     <div class="campo" style="margin-bottom:8px"><label>Método de pago</label></div>
     <div class="pagos" id="pagos">
       <button type="button" class="btn btn-secundario" data-metodo="efectivo">Efectivo</button>
@@ -55,7 +56,7 @@
       <button type="button" class="btn btn-secundario" data-metodo="debito">Tarjeta débito</button>
       <button type="button" class="btn btn-secundario" data-metodo="credito">Tarjeta crédito</button>
     </div>
-    <div class="vuelto" id="vuelto-caja" style="display:none"><input type="number" id="paga-con" min="0" placeholder="Paga con $"><span id="vuelto"></span></div>
+    <div class="vuelto" id="vuelto-caja" style="display:none"><input type="number" id="paga-con" min="0" placeholder="Paga con {{ config_negocio.moneda_simbolo }}"><span id="vuelto"></span></div>
     <input type="text" id="nota" placeholder="Nota (mesa, nombre, para llevar)" style="margin-bottom:10px">
     <div style="display:flex;gap:8px">
       <button id="cobrar" class="btn btn-primario btn-grande" style="flex:1">Cobrar e imprimir</button>
@@ -72,7 +73,7 @@ const MENUS = "__menus";
 const $ = id => document.getElementById(id);
 const descTipo = () => $("desc-tipo") ? $("desc-tipo").value : "monto";      // sin control de descuento = sin descuento
 const descValor = () => $("desc-valor") ? (parseInt($("desc-valor").value) || 0) : 0;
-const fmt = n => "$" + n.toLocaleString("es-CL");
+const fmt = dinero;
 const normal = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 let categoria = null, carro = [], metodo = null;   // carro: {tipo: "p" producto | "m" menú, id, variante, cantidad}
 

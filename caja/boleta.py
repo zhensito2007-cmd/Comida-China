@@ -5,11 +5,6 @@ from decimal import Decimal
 from django.utils import timezone
 
 
-def fmt(n):
-    """1500 -> 1.500"""
-    return f"{n:,}".replace(",", ".")
-
-
 def calcular_totales(total, iva_pct):
     """Los precios YA incluyen IVA. Devuelve (neto, iva, total) en pesos enteros."""
     total = int(total)
@@ -30,7 +25,7 @@ def texto_boleta(venta, config):
     if config.nombre_jefe:
         L += _centrar(config.nombre_jefe, w)
     if config.rut:
-        L += _centrar("RUT: " + config.rut, w)
+        L += _centrar(f"{config.id_fiscal_etiqueta}: {config.rut}", w)
     if config.direccion:
         L += _centrar(config.direccion, w)
     if config.telefono:
@@ -52,15 +47,15 @@ def texto_boleta(venta, config):
     L.append("-" * w)
     for d in venta.detalles.all():
         L += textwrap.wrap(d.nombre, w) or [""]
-        izq = f"  {d.cantidad} x ${fmt(d.precio)}"
-        der = f"${fmt(d.subtotal)}"
+        izq = f"  {d.cantidad} x {config.dinero(d.precio)}"
+        der = config.dinero(d.subtotal)
         L.append(izq + der.rjust(max(1, w - len(izq))))
         for texto in d.contenido_lineas():
             L += textwrap.wrap(texto, w, initial_indent="    - ", subsequent_indent="      ")
     L.append("-" * w)
 
     def linea(etiqueta, valor, signo=""):
-        der = f"{signo}${fmt(valor)}"
+        der = config.dinero(valor, signo)
         return etiqueta + der.rjust(max(1, w - len(etiqueta)))
 
     if venta.descuento:

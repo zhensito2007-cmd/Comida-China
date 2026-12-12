@@ -11,7 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from . import reportes
-from .boleta import calcular_totales, fmt, texto_boleta
+from .boleta import calcular_totales, texto_boleta
 from .forms import motivo_bloqueo
 from .models import BloqueoLogin, Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
@@ -33,9 +33,9 @@ class TotalesTests(TestCase):
     def test_sin_iva(self):
         self.assertEqual(calcular_totales(3500, 0), (3500, 0, 3500))
 
-    def test_formato_chileno(self):
-        self.assertEqual(fmt(1500), "1.500")
-        self.assertEqual(fmt(1234567), "1.234.567")
+    def test_formato_por_defecto_es_el_de_siempre(self):
+        self.assertEqual(Config().dinero(1500), "$1.500")
+        self.assertEqual(Config().dinero(1234567), "$1.234.567")
 
 
 class VentaTests(TestCase):
@@ -584,7 +584,9 @@ class ConfiguracionTests(TestCase):
     def datos(self, **extra):
         d = {"nombre_negocio": "Dragón Rojo", "nombre_jefe": "Sr. Li", "rut": "76.123.456-7", "direccion": "Av. 123",
              "telefono": "+56 9 1111 2222", "contacto": "hola@dragonrojo.cl", "mensaje_final": "¡Vuelva pronto!",
-             "iva_pct": "19", "papel": "58", "imp_vid": "04B8", "imp_pid": "0e15"}
+             "iva_pct": "19", "papel": "58", "imp_vid": "04B8", "imp_pid": "0e15", "id_fiscal_etiqueta": "RUT",
+             "moneda_simbolo": "$", "moneda_antes": "on", "separador_miles": ".", "impuesto_nombre": "IVA",
+             "impuesto_incluido": "on"}
         d.update(extra)
         return d
 
@@ -608,9 +610,53 @@ class ConfiguracionTests(TestCase):
 
     def test_validaciones(self):
         for malo in ({"iva_pct": "150"}, {"iva_pct": "-1"}, {"iva_pct": "abc"}, {"imp_vid": "zz"}, {"imp_pid": ""},
-                     {"nombre_negocio": "   "}, {"papel": "100"}):
+                     {"nombre_negocio": "   "}, {"papel": "100"}, {"moneda_simbolo": "  "}, {"moneda_simbolo": "ABCDEFG"},
+                     {"separador_miles": "x"}):
             self.assertEqual(self.client.post("/configuracion/", self.datos(**malo)).status_code, 422, malo)
-        self.assertEqual(Config.actual().nombre_negocio, "Mi Restaurante")
+        self.assertEqual(Config.actual().nombre_negocio, "Mi negocio")
+
+    def test_moneda_e_impuesto_se_guardan_y_formatean(self):
+        self.client.post("/configuracion/", self.datos(moneda_simbolo="S/", moneda_antes="", separador_miles=",",
+                                                        impuesto_nombre="IGV", iva_pct="18", id_fiscal_etiqueta="RUC"))
+        c = Config.actual()
+        self.assertEqual((c.moneda_simbolo, c.moneda_antes, c.separador_miles, c.impuesto_nombre, c.id_fiscal_etiqueta),
+                         ("S/", False, ",", "IGV", "RUC"))
+        self.assertEqual(c.dinero(1234567), "1,234,567S/")
+        for simbolo, antes, sep, esperado in (("$", True, ".", "$1.500"), ("€", False, " ", "1 500€"),
+                                              ("US$", True, "", "US$1500"), ("$", True, ",", "$1,500")):
+            self.assertEqual(Config(moneda_simbolo=simbolo, moneda_antes=antes, separador_miles=sep).dinero(1500), esperado)
+        self.assertEqual(Config().dinero(2000, "-"), "-$2.000")
+        self.assertEqual(Config().dinero(0), "$0")
+
+    def test_negocio_no_chileno_comprobante_y_pantallas(self):
+        """Moneda, etiqueta fiscal y nombre se aplican al comprobante y a las pantallas (nada queda fijo en pesos/RUT)."""
+        self.client.post("/configuracion/", self.datos(nombre_negocio="Café Sol", moneda_simbolo="S/", moneda_antes="",
+                                                        separador_miles=" ", id_fiscal_etiqueta="RUC", rut="20123456789"))
+        p = Producto.objects.create(codigo="1", nombre="Café", precio=12500)
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
+                         content_type="application/json")
+        t = texto_boleta(Venta.objects.get(), Config.actual())
+        self.assertIn("RUC: 20123456789", t)
+        self.assertIn("12 500S/", t)
+        self.assertNotIn("$", t)
+        self.assertNotIn("RUT", t)
+        r = self.client.get("/venta/")
+        self.assertContains(r, '"simbolo": "S/"')
+        self.assertContains(r, '"antes": false')
+        self.assertContains(r, "Café Sol")
+        self.assertContains(self.client.get("/boleta/1/"), "12 500S/")
+        self.assertContains(self.client.get("/historial/"), "12 500S/")
+        self.client.logout()
+        login = self.client.get("/login/")
+        self.assertContains(login, "Café Sol")
+        for fijo in ("Comida China", "中"):
+            self.assertNotContains(login, fijo)
+            self.assertNotContains(r, fijo)
+
+    def test_valores_por_defecto_son_los_de_siempre(self):
+        c = Config.actual()
+        self.assertEqual((c.moneda_simbolo, c.moneda_antes, c.separador_miles, c.impuesto_nombre, c.impuesto_incluido,
+                          c.id_fiscal_etiqueta), ("$", True, ".", "IVA", True, "ID fiscal"))
 
 
 class EstadisticasTests(TestCase):
@@ -1138,20 +1184,34 @@ class RespaldosTests(TestCase):
             self.sql(ruta, f"DELETE FROM django_migrations WHERE app='{app}' AND name='{mig}'")
         return ruta
 
-    def test_migracion_reciente_sin_registro_pero_con_su_tabla_se_rechaza(self):
-        """Base completa a la que se le borró el registro de caja.0007; la tabla que creó sigue ahí."""
-        ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"))
-        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_bloqueologin"):
+    def test_migracion_reciente_sin_registro_pero_con_sus_columnas_se_rechaza(self):
+        """Base completa a la que se le borró el registro de la última migración (caja.0008); sus columnas siguen ahí."""
+        ruta = self._sin_registro("sin_0008.sqlite3", ("caja", "0008_config_generico"))
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_config.id_fiscal_etiqueta"):
             self.r.validar_respaldo(ruta)
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
             self.r.restaurar(ruta)
         self.assertBaseIntacta()
 
+    def test_migracion_sin_registro_pero_con_su_tabla_se_rechaza(self):
+        """caja.0007 crea la tabla caja_bloqueologin. Sin su registro (y sin los de las que dependen de ella) la tabla sobra."""
+        ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"))
+        for col in ("id_fiscal_etiqueta", "impuesto_incluido", "impuesto_nombre", "moneda_antes", "moneda_simbolo", "separador_miles"):
+            self.sql(ruta, f"ALTER TABLE caja_config DROP COLUMN {col}")        # deja solo la tabla huérfana
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_bloqueologin"):
+            self.r.validar_respaldo(ruta)
+
+    def test_migracion_registrada_con_dependencia_sin_registro_se_rechaza(self):
+        """0008 registrada pero sin el registro de 0007 (de la que depende)."""
+        ruta = self._sin_registro("sin_0007_con_0008.sqlite3", ("caja", "0007_bloqueo_login"))
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja.0007_bloqueo_login"):
+            self.r.validar_respaldo(ruta)
+
     def test_migraciones_sin_registro_pero_con_sus_columnas_se_rechazan(self):
         ruta = self._sin_registro("sin_0006.sqlite3", ("caja", "0006_anti_duplicado_anulacion"),
-                                  ("caja", "0007_bloqueo_login"))
-        self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # solo quedan las columnas de la 0006
-        with self.assertRaisesMessage(self.r.ErrorRespaldo, "motivo_anulacion"):
+                                  ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"))
+        self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # quedan las columnas de las migraciones 0006 y 0008
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
             self.r.validar_respaldo(ruta)
 
     def test_migracion_registrada_sin_sus_dependencias_se_rechaza(self):
@@ -1790,7 +1850,8 @@ class DescuentosPermisoTests(TestCase):
 
     def test_el_administrador_puede_habilitarlo_para_trabajadores(self):
         self.client.login(username="jefe", password="x")
-        datos = {"nombre_negocio": "X", "iva_pct": "19", "papel": "80", "descuentos_trabajadores": "on"}
+        datos = {"nombre_negocio": "X", "iva_pct": "19", "papel": "80", "descuentos_trabajadores": "on",
+                 "id_fiscal_etiqueta": "RUT", "moneda_simbolo": "$", "separador_miles": ".", "impuesto_nombre": "IVA"}
         self.assertEqual(self.client.post("/configuracion/", datos).status_code, 302)
         self.assertTrue(Config.actual().descuentos_trabajadores)
         self.assertEqual(self.vender("mozo", {"tipo": "porcentaje", "valor": 10}).status_code, 200)

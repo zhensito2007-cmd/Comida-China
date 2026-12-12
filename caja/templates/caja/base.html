@@ -3,8 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Comida China{% endblock %}</title>
+<title>{% block title %}{{ negocio }}{% endblock %}</title>
 <link rel="stylesheet" href="{% static 'caja/app.css' %}">
+{{ moneda_js|json_script:"moneda" }}
+<script>
+// Formato de moneda configurado en el servidor (Configuración): dinero(1500) -> "$1.500". Los montos son enteros.
+const dinero = (n, signo = "") => {
+  const m = JSON.parse(document.getElementById("moneda").textContent);
+  const cifras = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, m.separador);
+  return (n < 0 ? "-" : signo) + (m.antes ? m.simbolo + cifras : cifras + m.simbolo);
+};
+</script>
 {% block head %}{% endblock %}
 </head>
 <body class="{% if user.is_authenticated %}con-menu{% endif %}">
@@ -33,7 +42,7 @@
 </header>
 <div class="velo" id="velo"></div>
 <aside class="lateral">
-  <div class="marca"><span class="logo">中</span><div><b>{{ negocio }}</b><small>Punto de venta</small></div></div>
+  <div class="marca"><span class="logo">{{ negocio|slice:":1"|upper }}</span><div><b>{{ negocio }}</b><small>Punto de venta</small></div></div>
   <nav>
     {% if user.is_staff %}<a href="{% url 'panel' %}" class="{% if n == 'panel' %}on{% endif %}"><svg class="ic"><use href="#i-panel"/></svg>Panel principal</a>{% endif %}
     <a href="{% url 'venta' %}" class="{% if n == 'venta' %}on{% endif %}"><svg class="ic"><use href="#i-venta"/></svg>Nueva venta</a>

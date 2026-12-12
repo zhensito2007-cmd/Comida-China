@@ -11,17 +11,17 @@
   <h2 style="font-size:1.2rem">{{ negocio_config.nombre_negocio }} · Cierre de caja N° {{ c.pk }}</h2>
   <p class="ayuda">Período: {{ c.desde|date:"d-m-Y H:i" }} → {{ c.hasta|date:"d-m-Y H:i" }}</p>
   <table class="tabla"><thead><tr><th>Método de pago</th><th class="der">Ventas</th><th class="der">Total</th></tr></thead><tbody>
-    {% for m in c.por_metodo %}<tr><td>{{ m.nombre }}</td><td class="der">{{ m.n }}</td><td class="der">{{ m.total|peso }}</td></tr>{% endfor %}</tbody></table>
+    {% for m in c.por_metodo %}<tr><td>{{ m.nombre }}</td><td class="der">{{ m.n }}</td><td class="der">{{ m.total|peso:config_negocio }}</td></tr>{% endfor %}</tbody></table>
   <div class="totales" style="max-width:none;margin-top:14px;display:grid;gap:6px">
     <div style="display:flex;justify-content:space-between"><span>Transacciones</span><b>{{ c.n_ventas }}</b></div>
-    <div style="display:flex;justify-content:space-between"><span>Descuentos entregados</span><b>{{ c.descuentos|peso }}</b></div>
-    <div style="display:flex;justify-content:space-between;font-size:1.2rem"><span><b>Total vendido</b></span><b>{{ c.total|peso }}</b></div>
+    <div style="display:flex;justify-content:space-between"><span>Descuentos entregados</span><b>{{ c.descuentos|peso:config_negocio }}</b></div>
+    <div style="display:flex;justify-content:space-between;font-size:1.2rem"><span><b>Total vendido</b></span><b>{{ c.total|peso:config_negocio }}</b></div>
     <hr style="border:0;border-top:1px solid var(--borde);width:100%">
-    <div style="display:flex;justify-content:space-between"><span>Fondo inicial</span><span>{{ c.fondo_inicial|peso }}</span></div>
-    <div style="display:flex;justify-content:space-between"><span>Efectivo esperado en caja</span><b>{{ c.efectivo_esperado|peso }}</b></div>
+    <div style="display:flex;justify-content:space-between"><span>Fondo inicial</span><span>{{ c.fondo_inicial|peso:config_negocio }}</span></div>
+    <div style="display:flex;justify-content:space-between"><span>Efectivo esperado en caja</span><b>{{ c.efectivo_esperado|peso:config_negocio }}</b></div>
     {% if c.efectivo_contado is not None %}
-    <div style="display:flex;justify-content:space-between"><span>Efectivo contado</span><span>{{ c.efectivo_contado|peso }}</span></div>
-    <div style="display:flex;justify-content:space-between"><span>Diferencia</span><b>{% if c.diferencia == 0 %}La caja cuadra{% elif c.diferencia > 0 %}Sobran {{ c.diferencia|peso }}{% else %}Faltan {{ c.diferencia|peso }}{% endif %}</b></div>
+    <div style="display:flex;justify-content:space-between"><span>Efectivo contado</span><span>{{ c.efectivo_contado|peso:config_negocio }}</span></div>
+    <div style="display:flex;justify-content:space-between"><span>Diferencia</span><b>{% if c.diferencia == 0 %}La caja cuadra{% elif c.diferencia > 0 %}Sobran {{ c.diferencia|peso:config_negocio }}{% else %}Faltan {{ c.diferencia|peso:config_negocio }}{% endif %}</b></div>
     {% endif %}
   </div>
   {% if c.nota %}<p class="ayuda" style="margin-top:12px">Nota: {{ c.nota }}</p>{% endif %}

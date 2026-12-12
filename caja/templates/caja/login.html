@@ -2,7 +2,7 @@
 {% block title %}Entrar{% endblock %}
 {% block content %}
 <form method="post" class="tarjeta">{% csrf_token %}
-  <h2 style="font-size:1.4rem;margin-bottom:16px">Comida China</h2>
+  <h2 style="font-size:1.4rem;margin-bottom:16px">{{ negocio }}</h2>
   {% if bloqueo %}<div class="alerta">{{ bloqueo }}</div>{% elif form.errors %}<div class="alerta">Usuario o contraseña incorrectos.</div>{% endif %}
   <div class="campo"><label for="u">Usuario</label><input type="text" id="u" name="username" autofocus autocomplete="username"></div>
   <div class="campo"><label for="p">Contraseña</label><input type="password" id="p" name="password" autocomplete="current-password"></div>

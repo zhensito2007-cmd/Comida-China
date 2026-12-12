@@ -257,14 +257,27 @@ class AnularForm(forms.Form):
 class ConfigForm(forms.ModelForm):
     class Meta:
         model = Config
-        fields = ["nombre_negocio", "nombre_jefe", "rut", "direccion", "telefono", "contacto", "mensaje_final",
-                  "iva_pct", "papel", "imp_vid", "imp_pid", "descuentos_trabajadores"]
+        fields = ["nombre_negocio", "nombre_jefe", "rut", "id_fiscal_etiqueta", "direccion", "telefono", "contacto",
+                  "mensaje_final", "moneda_simbolo", "moneda_antes", "separador_miles", "iva_pct", "impuesto_nombre",
+                  "impuesto_incluido", "papel", "imp_vid", "imp_pid", "descuentos_trabajadores"]
 
     def clean_iva_pct(self):
         v = self.cleaned_data["iva_pct"]
         if not 0 <= v <= 100:
-            raise ValidationError("El IVA debe estar entre 0 y 100.")
+            raise ValidationError("El porcentaje del impuesto debe estar entre 0 y 100.")
         return v
+
+    def clean_moneda_simbolo(self):
+        v = self.cleaned_data["moneda_simbolo"].strip()
+        if not v:
+            raise ValidationError("Escribe el símbolo de la moneda (por ejemplo $, S/, €).")
+        return v
+
+    def clean_impuesto_nombre(self):
+        return self.cleaned_data["impuesto_nombre"].strip() or "Impuesto"
+
+    def clean_id_fiscal_etiqueta(self):
+        return self.cleaned_data["id_fiscal_etiqueta"].strip() or "ID fiscal"
 
     def _hex(self, campo):
         v = self.cleaned_data.get(campo, "").strip().lower().removeprefix("0x")

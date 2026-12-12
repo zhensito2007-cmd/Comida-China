@@ -27,7 +27,7 @@
     <td>{{ p.codigo }}</td>
     <td><b>{{ p.nombre }}</b>{% if p.descripcion %}<br><small class="ayuda">{{ p.descripcion|truncatechars:70 }}</small>{% endif %}</td>
     <td>{{ p.categoria|default:"—" }}</td>
-    <td class="der">{{ p.precio|peso }}{% if p.var_nombre %}<br><small class="ayuda">{{ p.var_nombre }}: {{ p.var_precio|peso }}</small>{% endif %}</td>
+    <td class="der">{{ p.precio|peso:config_negocio }}{% if p.var_nombre %}<br><small class="ayuda">{{ p.var_nombre }}: {{ p.var_precio|peso:config_negocio }}</small>{% endif %}</td>
     <td><span class="badge {% if p.activo %}ok{% else %}off{% endif %}">{% if p.activo %}Activo{% else %}Desactivado{% endif %}</span></td>
     <td class="der"><div class="fila-acciones">
       <button class="btn btn-secundario btn-chico" data-modal="{% url 'producto_editar' p.pk %}">Editar</button>

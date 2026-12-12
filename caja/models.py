@@ -8,15 +8,23 @@ class Config(models.Model):
     """Datos del negocio y de la impresora. Hay una sola fila (se edita en /admin)."""
     PAPEL = [("58", "58 mm"), ("80", "80 mm")]
 
-    nombre_negocio = models.CharField(max_length=80, default="Mi Restaurante")
+    SEPARADORES = [(".", "Punto (1.500)"), (",", "Coma (1,500)"), (" ", "Espacio (1 500)"), ("", "Ninguno (1500)")]
+
+    nombre_negocio = models.CharField(max_length=80, default="Mi negocio")
     nombre_jefe = models.CharField("Nombre del dueño / jefe", max_length=80, blank=True)
-    rut = models.CharField(max_length=20, blank=True)
+    rut = models.CharField("Número de identificación fiscal", max_length=20, blank=True)
+    id_fiscal_etiqueta = models.CharField("Cómo se llama en tu país (RUT, NIT, RFC, CUIT, EIN…)", max_length=12,
+                                          default="ID fiscal")
     direccion = models.CharField("Dirección", max_length=120, blank=True)
     telefono = models.CharField("Teléfono", max_length=30, blank=True)
     contacto = models.CharField("Contacto (correo, web o red social)", max_length=120, blank=True)
     mensaje_final = models.CharField(max_length=80, blank=True, default="Gracias por su visita")
-    iva_pct = models.DecimalField("IVA % incluido en los precios (0 = no mostrar)",
-                                  max_digits=4, decimal_places=1, default=19)
+    iva_pct = models.DecimalField("Porcentaje del impuesto (0 = no mostrar)", max_digits=4, decimal_places=1, default=19)
+    impuesto_nombre = models.CharField("Nombre del impuesto (IVA, IGV, ITBIS, Sales tax…)", max_length=20, default="IVA")
+    impuesto_incluido = models.BooleanField("Los precios ya incluyen el impuesto", default=True)
+    moneda_simbolo = models.CharField("Símbolo de la moneda", max_length=5, default="$")
+    moneda_antes = models.BooleanField("El símbolo va antes del monto ($1.500)", default=True)
+    separador_miles = models.CharField("Separador de miles", max_length=1, choices=SEPARADORES, default=".", blank=True)
     papel = models.CharField("Ancho del papel", max_length=2, choices=PAPEL, default="80")
     imp_vid = models.CharField("Impresora USB: Vendor ID (hex)", max_length=8, blank=True)
     imp_pid = models.CharField("Impresora USB: Product ID (hex)", max_length=8, blank=True)
@@ -32,6 +40,11 @@ class Config(models.Model):
     @classmethod
     def actual(cls):
         return cls.objects.first() or cls.objects.create()
+
+    def dinero(self, n, signo=""):
+        """1500 -> $1.500 según la moneda configurada (los montos son siempre enteros)."""
+        cifras = f"{int(n):,}".replace(",", "\0").replace("\0", self.separador_miles)
+        return f"{signo}{self.moneda_simbolo}{cifras}" if self.moneda_antes else f"{signo}{cifras}{self.moneda_simbolo}"
 
     @property
     def columnas(self):
