@@ -28,6 +28,22 @@ def base_actual():
     return Path(str(connection.settings_dict["NAME"]))
 
 
+def hay_base():
+    """¿Hay una base con contenido que proteger? Un archivo ausente, vacío o sin tablas (Django lo crea al arrancar
+    cualquier comando, p. ej. en un PC nuevo) no cuenta. Si existe pero no se puede leer, cuenta como que sí hay."""
+    ruta = base_actual()
+    if not ruta.is_file() or ruta.stat().st_size == 0:
+        return False
+    try:
+        con = _abrir_solo_lectura(ruta)
+        try:
+            return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return True
+
+
 def _abrir_solo_lectura(ruta):
     return sqlite3.connect(Path(ruta).resolve().as_uri() + "?mode=ro", uri=True)
 
@@ -195,6 +211,22 @@ def _recuperar(seguridad, destino):
     validar_respaldo(destino)
 
 
+def _proteger_base_actual():
+    """Copia de seguridad de la base actual antes de reemplazarla. Si está dañada (justo cuando se quiere
+    restaurar) y no puede respaldarse con validación, se conserva una copia cruda del archivo."""
+    try:
+        return crear_respaldo("antes-de-restaurar"), False
+    except ErrorRespaldo:
+        destino = carpeta() / f"base-danada-{datetime.now():%Y%m%d-%H%M%S}.sqlite3"     # no se confunde con un respaldo
+        carpeta().mkdir(parents=True, exist_ok=True)
+        actual = base_actual()
+        shutil.copyfile(actual, destino)
+        for sufijo in ("-wal", "-shm"):
+            if Path(str(actual) + sufijo).is_file():
+                shutil.copyfile(str(actual) + sufijo, str(destino) + sufijo)
+        return destino, True
+
+
 def restaurar(archivo):
     """Reemplaza la base actual por el respaldo. Antes lo valida por completo y guarda una copia de seguridad
     de la base actual; si algo falla durante el reemplazo, recupera sola la base anterior.
@@ -205,9 +237,12 @@ def restaurar(archivo):
     validar_respaldo(archivo)                  # si no pasa, no se toca nada
     probar_migraciones(archivo)                # ni si sus migraciones pendientes no se pueden aplicar
     destino = base_actual()
-    existia = destino.is_file()
-    seguridad = crear_respaldo("antes-de-restaurar") if existia else None
+    existia = hay_base()
+    seguridad, danada = _proteger_base_actual() if existia else (None, False)
     try:
+        if danada:                    # ya quedó guardada una copia cruda; la API de SQLite no escribe sobre un archivo roto
+            for sufijo in ("", "-wal", "-shm", "-journal"):
+                Path(str(destino) + sufijo).unlink(missing_ok=True)
         _copiar(archivo, destino)
         validar_respaldo(destino)
     except Exception as error:

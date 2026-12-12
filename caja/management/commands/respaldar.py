@@ -4,13 +4,14 @@ from caja import respaldos
 
 
 class Command(BaseCommand):
+    requires_system_checks = []     # las verificaciones abren la base: con una base dañada ni arrancaría
     help = "Crea un respaldo de la base de datos en la carpeta «respaldos» (se conservan los últimos 30)."
 
     def add_arguments(self, parser):
         parser.add_argument("--motivo", default="manual", help="Texto corto que va en el nombre del archivo")
 
     def handle(self, *args, motivo, **opts):
-        if not respaldos.base_actual().is_file():
+        if not respaldos.hay_base():
             self.stdout.write("Aún no hay base de datos: no hay nada que respaldar.")
             return
         try:

@@ -4,6 +4,7 @@ from caja import respaldos
 
 
 class Command(BaseCommand):
+    requires_system_checks = []     # las verificaciones abren la base: con una base dañada ni arrancaría
     help = "Restaura la base de datos desde un respaldo. Antes guarda una copia de la base actual."
 
     def add_arguments(self, parser):

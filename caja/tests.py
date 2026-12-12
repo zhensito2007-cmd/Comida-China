@@ -1204,6 +1204,52 @@ class RespaldosTests(TestCase):
                 self.r.restaurar(bueno)
         self.assertBaseIntacta()                                        # sin reemplazo y sin copia previa
 
+    # ---- 4d. recuperar en un PC nuevo o con la base actual dañada (los casos reales para los que sirve restaurar)
+    def test_restaurar_en_un_pc_nuevo_con_la_base_vacia(self):
+        """Django crea un archivo de base vacío al arrancar cualquier comando: no debe impedir restaurar."""
+        os.remove(self.base)
+        self.sql(self.base, "PRAGMA journal_mode=WAL")                 # archivo vacío, sin tablas, como el de un PC nuevo
+        origen = self.nueva("de_otro_pc.sqlite3")
+        self.poner_base(origen, ["traida"])
+        seguridad = self.r.restaurar(origen)
+        self.assertIsNone(seguridad)                                    # no había nada que proteger
+        self.assertEqual(self.notas(self.base), ["traida"])
+        self.r.validar_respaldo(self.base)
+
+    def test_restaurar_cuando_la_base_actual_esta_danada_guarda_una_copia_cruda_de_ella(self):
+        origen = self.nueva("bueno.sqlite3")
+        self.poner_base(origen, ["buena"])
+        open(self.base, "wb").write(b"base destrozada" * 300)
+        seguridad = self.r.restaurar(origen)
+        self.assertEqual(self.notas(self.base), ["buena"])
+        self.assertEqual(open(seguridad, "rb").read(), b"base destrozada" * 300)   # evidencia conservada
+        self.assertIn("danada", os.path.basename(seguridad))
+        self.assertEqual(self.r.listar(), [])                           # y no cuenta como respaldo válido ni se rota
+
+    def test_comando_respaldar_con_base_vacia_no_falla(self):
+        from django.core.management import call_command
+        from io import StringIO
+        os.remove(self.base)
+        self.sql(self.base, "PRAGMA journal_mode=WAL")
+        salida = StringIO()
+        call_command("respaldar", "--motivo", "inicio", stdout=salida)
+        self.assertIn("nada que respaldar", salida.getvalue())
+        self.assertEqual(self.r.listar(), [])
+
+    def test_el_comando_restaurar_funciona_aunque_la_base_este_destrozada(self):
+        """Las verificaciones de arranque de Django abren la base; con un archivo roto el comando ni arrancaba."""
+        import subprocess, sys
+        pc = os.path.join(self.tmp.name, "pc"); os.makedirs(pc)
+        base, bueno = os.path.join(pc, "pos.sqlite3"), self.nueva("bueno.sqlite3")
+        self.poner_base(bueno, ["uno", "dos"])
+        open(base, "wb").write(os.urandom(5000))
+        r = subprocess.run([sys.executable, "manage.py", "restaurar", bueno, "--si"], capture_output=True, text=True,
+                           cwd=str(settings.BASE_DIR), env={**os.environ, "DB_PATH": base, "RESPALDOS_DIR": os.path.join(pc, "r"),
+                                                            "DJANGO_SETTINGS_MODULE": "config.settings"})
+        self.assertEqual(r.returncode, 0, r.stderr[-600:])
+        self.assertEqual(self.notas(base), ["uno", "dos"])
+        self.assertTrue(any(n.startswith("base-danada-") for n in os.listdir(os.path.join(pc, "r"))))
+
     # ---- 5. la base original permanece intacta si la restauración falla
     def test_si_falla_la_restauracion_se_recupera_la_base_anterior(self):
         from unittest import mock
