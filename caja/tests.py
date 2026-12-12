@@ -1070,11 +1070,16 @@ class RespaldosTests(TestCase):
         return ruta
 
     def poner_base(self, ruta, notas):
+        """Inserta ventas con SQL directo; rellena solo las columnas obligatorias que existan en ese esquema
+        (el de la versión anterior tiene menos), así no hay que actualizar esto con cada migración."""
         c = sqlite3.connect(ruta)
         c.execute("DELETE FROM caja_venta")
-        extra = ", motivo_anulacion" if any(r[1] == "motivo_anulacion" for r in c.execute("PRAGMA table_info(caja_venta)")) else ""
-        c.executemany(f"INSERT INTO caja_venta (fecha, neto, iva, total, nota, descuento, metodo_pago{extra}) "
-                      f"VALUES ('2026-01-01 10:00:00', 1, 0, 1, ?, 0, 'efectivo'{', \'\'' if extra else ''})", [(n,) for n in notas])
+        dados = {"fecha": "'2026-01-01 10:00:00'", "neto": "1", "iva": "0", "total": "1", "nota": "?", "descuento": "0",
+                 "metodo_pago": "'efectivo'"}
+        for _, nombre, tipo, notnull, defecto, pk in c.execute("PRAGMA table_info(caja_venta)").fetchall():
+            if notnull and defecto is None and not pk and nombre not in dados:
+                dados[nombre] = "''" if tipo.startswith(("varchar", "text")) else "0"
+        c.executemany(f"INSERT INTO caja_venta ({', '.join(dados)}) VALUES ({', '.join(dados.values())})", [(n,) for n in notas])
         c.commit(); c.close()
 
     def notas(self, ruta):
@@ -1185,9 +1190,9 @@ class RespaldosTests(TestCase):
         return ruta
 
     def test_migracion_reciente_sin_registro_pero_con_sus_columnas_se_rechaza(self):
-        """Base completa a la que se le borró el registro de la última migración (caja.0008); sus columnas siguen ahí."""
-        ruta = self._sin_registro("sin_0008.sqlite3", ("caja", "0008_config_generico"))
-        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_config.id_fiscal_etiqueta"):
+        """Base completa a la que se le borró el registro de la última migración (caja.0009); sus columnas siguen ahí."""
+        ruta = self._sin_registro("sin_0009.sqlite3", ("caja", "0009_venta_impuesto"))
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_venta.impuesto_incluido"):
             self.r.validar_respaldo(ruta)
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
             self.r.restaurar(ruta)
@@ -1195,9 +1200,13 @@ class RespaldosTests(TestCase):
 
     def test_migracion_sin_registro_pero_con_su_tabla_se_rechaza(self):
         """caja.0007 crea la tabla caja_bloqueologin. Sin su registro (y sin los de las que dependen de ella) la tabla sobra."""
-        ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"))
-        for col in ("id_fiscal_etiqueta", "impuesto_incluido", "impuesto_nombre", "moneda_antes", "moneda_simbolo", "separador_miles"):
-            self.sql(ruta, f"ALTER TABLE caja_config DROP COLUMN {col}")        # deja solo la tabla huérfana
+        ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"),
+                                  ("caja", "0009_venta_impuesto"))
+        for tabla, cols in (("caja_config", ("id_fiscal_etiqueta", "impuesto_incluido", "impuesto_nombre", "moneda_antes",
+                                             "moneda_simbolo", "separador_miles")),
+                            ("caja_venta", ("impuesto_nombre", "impuesto_pct", "impuesto_incluido"))):
+            for col in cols:
+                self.sql(ruta, f"ALTER TABLE {tabla} DROP COLUMN {col}")          # deja solo la tabla huérfana
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_bloqueologin"):
             self.r.validar_respaldo(ruta)
 
@@ -1209,8 +1218,9 @@ class RespaldosTests(TestCase):
 
     def test_migraciones_sin_registro_pero_con_sus_columnas_se_rechazan(self):
         ruta = self._sin_registro("sin_0006.sqlite3", ("caja", "0006_anti_duplicado_anulacion"),
-                                  ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"))
-        self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # quedan las columnas de las migraciones 0006 y 0008
+                                  ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"),
+                                  ("caja", "0009_venta_impuesto"))
+        self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # quedan las columnas de las migraciones 0006, 0008 y 0009
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
             self.r.validar_respaldo(ruta)
 
@@ -1470,8 +1480,31 @@ class MigracionDatosAntiguosTests(TransactionTestCase):
             Viejo.objects.create(neto=84, iva=16, total=100, metodo_pago="efectivo")
             ex = MigrationExecutor(connection)
             ex.migrate([("caja", "0006_anti_duplicado_anulacion")])
-            v = Venta.objects.get()
-            self.assertEqual((v.total, v.metodo_pago, v.cajero, v.token, v.anulada), (100, "efectivo", None, None, False))
+            v = ex.loader.project_state([("caja", "0006_anti_duplicado_anulacion")]).apps.get_model("caja", "Venta").objects.get()
+            self.assertEqual((v.total, v.metodo_pago, v.cajero, v.token, v.anulada_en), (100, "efectivo", None, None, None))
+        finally:
+            MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+    def test_etapa_8_conserva_rut_e_impuesto_de_las_ventas_existentes(self):
+        """0008/0009: un negocio con RUT sigue llamándolo «RUT»; sus ventas con impuesto guardan el de la configuración."""
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        ex = MigrationExecutor(connection)
+        ex.migrate([("caja", "0007_bloqueo_login")])
+        try:
+            apps = ex.loader.project_state([("caja", "0007_bloqueo_login")]).apps
+            apps.get_model("caja", "Config").objects.create(nombre_negocio="Viejo", rut="76.1-2", iva_pct=18)
+            V = apps.get_model("caja", "Venta")
+            V.objects.create(neto=85, iva=15, total=100, metodo_pago="efectivo")
+            V.objects.create(neto=100, iva=0, total=100, metodo_pago="efectivo")
+            ex = MigrationExecutor(connection)
+            ex.migrate([("caja", "0009_venta_impuesto")])
+            c = Config.objects.get()
+            self.assertEqual((c.id_fiscal_etiqueta, c.moneda_simbolo, c.impuesto_nombre, c.impuesto_incluido), ("RUT", "$", "IVA", True))
+            con, sin = Venta.objects.get(iva=15), Venta.objects.get(iva=0)
+            self.assertEqual((con.impuesto_nombre, float(con.impuesto_pct), con.impuesto_incluido), ("IVA", 18.0, True))
+            self.assertEqual((sin.impuesto_nombre, float(sin.impuesto_pct)), ("", 0.0))
+            self.assertEqual((con.total, sin.total), (100, 100))
         finally:
             MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
 
@@ -2075,3 +2108,77 @@ class ArranqueWindowsTests(TestCase):
         with mock.patch("caja.respaldos.restaurar", side_effect=PermissionError(13, "El proceso no tiene acceso al archivo")):
             with self.assertRaisesMessage(CommandError, "Cierra el sistema web"):
                 call_command("restaurar", "x.sqlite3", "--si")
+
+class ImpuestoConfigurableTests(TestCase):
+    """Etapa 8: el impuesto puede venir incluido en el precio o sumarse; cada venta guarda el suyo."""
+
+    def setUp(self):
+        User.objects.create_user("jefe", password="x", is_staff=True)
+        self.client.login(username="jefe", password="x")
+        self.p = Producto.objects.create(codigo="1", nombre="Café", precio=1000)
+
+    def config(self, **c):
+        Config.objects.filter(pk=Config.actual().pk).update(**c)
+
+    def vender(self, cantidad=1, **extra):
+        r = self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.p.id, "cantidad": cantidad}], **extra}),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        return Venta.objects.latest("id")
+
+    def test_calculo_con_impuesto_incluido_no_cambia(self):
+        self.assertEqual(calcular_totales(11900, 19), (10000, 1900, 11900))
+        self.assertEqual(calcular_totales(1000, 0), (1000, 0, 1000))
+
+    def test_calculo_con_impuesto_sumado(self):
+        self.assertEqual(calcular_totales(10000, 19, incluido=False), (10000, 1900, 11900))
+        self.assertEqual(calcular_totales(1000, 0, incluido=False), (1000, 0, 1000))
+        self.assertEqual(calcular_totales(25, 10, incluido=False), (25, 3, 28))          # 2,5 -> 3 (mitad hacia arriba)
+        self.assertEqual(calcular_totales(1, 19.5, incluido=False), (1, 0, 1))           # 0,195 -> 0
+        self.assertEqual(calcular_totales(100, 7.5, incluido=False), (100, 8, 108))      # 7,5 -> 8
+        self.assertEqual(calcular_totales(1000, 19.1, incluido=False), (1000, 191, 1191))   # float sin error binario
+
+    def test_el_calculo_entero_coincide_con_el_del_navegador(self):
+        """venta.html calcula Math.floor((base*pct10+500)/1000): se recorre un rango amplio comparando ambas fórmulas."""
+        for pct in (0.5, 5, 7.5, 10, 16, 18, 19, 19.5, 21):
+            for base in list(range(0, 400)) + [999, 1500, 2995, 12345, 99999, 1234567]:
+                esperado = (base * round(pct * 10) + 500) // 1000
+                self.assertEqual(calcular_totales(base, pct, incluido=False)[1], esperado if pct else 0, (pct, base))
+
+    def test_venta_con_impuesto_sumado_de_punta_a_punta(self):
+        self.config(iva_pct=10, impuesto_nombre="Sales tax", impuesto_incluido=False, moneda_simbolo="US$")
+        v = self.vender(cantidad=3, descuento={"tipo": "monto", "valor": 500})          # base 2.500 + 250
+        self.assertEqual((v.neto, v.iva, v.total, v.descuento), (2500, 250, 2750, 500))
+        self.assertEqual((v.impuesto_nombre, float(v.impuesto_pct), v.impuesto_incluido), ("Sales tax", 10.0, False))
+        t = texto_boleta(v, Config.actual())
+        self.assertIn("Sales tax 10%", t)
+        self.assertNotIn("incluido", t)
+        self.assertIn("US$2750", t.replace(".", ""))
+        pagina = self.client.get(f"/boleta/{v.pk}/")
+        self.assertContains(pagina, "Sales tax 10%")
+        self.assertContains(pagina, "Subtotal neto")
+
+    def test_venta_con_impuesto_incluido_dice_incluido(self):
+        v = self.vender(cantidad=10)                                                    # 19% incluido en 10.000
+        self.assertEqual((v.neto, v.iva, v.total, v.impuesto_incluido), (8403, 1597, 10000, True))
+        self.assertIn("IVA 19% incluido", texto_boleta(v, Config.actual()))
+
+    def test_reimprimir_no_cambia_si_despues_se_cambia_la_configuracion(self):
+        v = self.vender(cantidad=10)
+        antes = texto_boleta(v, Config.actual())
+        self.config(iva_pct=5, impuesto_nombre="IGV", impuesto_incluido=False)
+        v.refresh_from_db()
+        self.assertEqual(texto_boleta(v, Config.actual()), antes)
+        self.assertEqual(self.vender().iva, 50)                                         # y las nuevas ya usan el impuesto nuevo
+
+    def test_sin_impuesto_no_muestra_lineas(self):
+        self.config(iva_pct=0)
+        t = texto_boleta(self.vender(), Config.actual())
+        self.assertNotIn("IVA", t)
+        self.assertNotIn("Neto", t)
+
+    def test_pantalla_de_venta_entrega_el_impuesto_al_navegador(self):
+        self.config(iva_pct=19.5, impuesto_nombre="IGV", impuesto_incluido=False)
+        r = self.client.get("/venta/")
+        for esperado in ('"pct10": 195', '"incluido": false', '"nombre": "IGV"'):
+            self.assertContains(r, esperado)

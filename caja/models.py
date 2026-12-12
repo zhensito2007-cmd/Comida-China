@@ -102,6 +102,9 @@ class Venta(models.Model):
     nota = models.CharField("Nota del pedido (mesa, nombre, para llevar...)", max_length=120, blank=True)
     descuento = models.PositiveIntegerField(default=0)   # en pesos; el total ya viene con el descuento aplicado
     metodo_pago = models.CharField(max_length=15, choices=METODOS_PAGO, blank=True)   # vacío = venta anterior sin registro
+    impuesto_nombre = models.CharField("Impuesto aplicado a esta venta", max_length=20, blank=True, editable=False)
+    impuesto_pct = models.DecimalField(max_digits=4, decimal_places=1, default=0, editable=False)
+    impuesto_incluido = models.BooleanField(default=True, editable=False)    # False: el impuesto se sumó al precio
     cierre = models.ForeignKey("Cierre", null=True, blank=True, on_delete=models.PROTECT, related_name="ventas")
     # Identifica el intento de cobro: si el mismo token llega otra vez (doble clic, reintento) se devuelve esta venta
     token = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)

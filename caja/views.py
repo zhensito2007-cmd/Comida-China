@@ -18,7 +18,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import AnularForm, CategoriaForm, MenuForm, ProductoForm, parsear_componentes
-from .boleta import calcular_totales, texto_boleta
+from .boleta import calcular_totales, etiqueta_impuesto, texto_boleta
 from .impresion import ErrorImpresora, imprimir
 from .models import METODOS_PAGO, Categoria, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
 
@@ -234,12 +234,13 @@ def crear_venta(request):
             respuesta = _venta_del_token(token, request.user)
             if respuesta:
                 return respuesta
-            v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento, token=token,
-                                     cajero=request.user)
+            v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento, token=token, cajero=request.user,
+                                     impuesto_nombre=config.impuesto_nombre, impuesto_pct=config.iva_pct,
+                                     impuesto_incluido=config.impuesto_incluido)
             for nombre, precio, cant, menu, contenido in lineas:
                 DetalleVenta.objects.create(venta=v, nombre=nombre, precio=precio, cantidad=cant, menu=menu,
                                             contenido=contenido, codigo="")
-            v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct)
+            v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct, config.impuesto_incluido)
             v.save()
     except IntegrityError:        # carrera entre dos peticiones con el mismo token (otras bases de datos)
         respuesta = _venta_del_token(token, request.user)
@@ -254,7 +255,7 @@ def boleta(request, pk):
     v = get_object_or_404(Venta, pk=pk)
     config = Config.actual()
     return render(request, "caja/boleta.html", {
-        "venta": v, "texto": texto_boleta(v, config), "papel": config.papel,
+        "venta": v, "texto": texto_boleta(v, config), "papel": config.papel, "etiqueta_impuesto": etiqueta_impuesto(v, config),
         "auto": request.GET.get("auto") == "1" and not v.anulada,
         "repetida": request.GET.get("repetida") == "1",
         "usb": bool(config.imp_vid and config.imp_pid),

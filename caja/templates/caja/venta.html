@@ -47,6 +47,7 @@
         <input type="number" id="desc-valor" min="0" placeholder="0" aria-label="Valor del descuento"></span></div>
       <div class="fila-calc" id="fila-desc" style="display:none"><span class="ayuda">Descuento aplicado</span><b id="desc-monto"></b></div>
       {% endif %}
+      <div class="fila-calc" id="fila-imp" style="display:none"><span id="imp-nombre"></span><b id="imp-monto"></b></div>
     </div>
     <div class="total"><span>Total</span><span id="total">{{ 0|peso:config_negocio }}</span></div>
     <div class="campo" style="margin-bottom:8px"><label>Método de pago</label></div>
@@ -73,7 +74,7 @@ const MENUS = "__menus";
 const $ = id => document.getElementById(id);
 const descTipo = () => $("desc-tipo") ? $("desc-tipo").value : "monto";      // sin control de descuento = sin descuento
 const descValor = () => $("desc-valor") ? (parseInt($("desc-valor").value) || 0) : 0;
-const fmt = dinero;
+const fmt = dinero, IMPUESTO = JSON.parse(document.getElementById("moneda").textContent).impuesto;
 const normal = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 let categoria = null, carro = [], metodo = null;   // carro: {tipo: "p" producto | "m" menú, id, variante, cantidad}
 
@@ -148,8 +149,11 @@ function dibujar() {
     f.append(n, s, x, c);
     cont.appendChild(f);
   });
-  const d = descuento(sub), total = sub - d.monto;
+  const d = descuento(sub), base = sub - d.monto, imp = IMPUESTO.incluido ? 0 : Math.floor((base * IMPUESTO.pct10 + 500) / 1000);
+  const total = base + imp;       // mismo cálculo entero que el servidor (calcular_totales)
   $("subtotal").textContent = fmt(sub);
+  $("fila-imp").style.display = imp ? "flex" : "none";
+  if (imp) { $("imp-nombre").textContent = IMPUESTO.nombre + " " + (IMPUESTO.pct10 / 10) + "%"; $("imp-monto").textContent = fmt(imp); }
   if ($("fila-desc")) { $("fila-desc").style.display = d.monto ? "flex" : "none"; $("desc-monto").textContent = "-" + fmt(d.monto); }
   $("total").textContent = fmt(total);
   if (d.error) mostrar(d.error); else ocultar();

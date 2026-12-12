@@ -43,8 +43,8 @@
       <div class="totales">
         {% if venta.descuento %}<div><span>Subtotal</span><span>{{ venta.subtotal_bruto|peso:config_negocio }}</span></div>
         <div><span>Descuento</span><span>-{{ venta.descuento|peso:config_negocio }}</span></div>{% endif %}
-        {% if venta.iva %}<div class="ayuda"><span>Neto</span><span>{{ venta.neto|peso:config_negocio }}</span></div>
-        <div class="ayuda"><span>IVA incluido</span><span>{{ venta.iva|peso:config_negocio }}</span></div>{% endif %}
+        {% if venta.iva %}<div class="ayuda"><span>{% if venta.impuesto_incluido %}Neto{% else %}Subtotal neto{% endif %}</span><span>{{ venta.neto|peso:config_negocio }}</span></div>
+        <div class="ayuda"><span>{{ etiqueta_impuesto }}</span><span>{{ venta.iva|peso:config_negocio }}</span></div>{% endif %}
         <div class="grande"><span>Total pagado</span><span>{{ venta.total|peso:config_negocio }}</span></div>
         <div><span>Método de pago</span><span>{{ venta.metodo_nombre }}</span></div>
       </div>
