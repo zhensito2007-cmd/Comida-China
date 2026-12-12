@@ -44,7 +44,7 @@ python manage.py runserver
 Abre http://localhost:8000, entra y crea a los trabajadores en *Personal y usuarios* (nombre, clave y rol; un
 trabajador solo ve *Nueva venta* y *Boletas e historial*). Los datos del negocio (nombre, dirección, IVA, ancho de
 papel, impresora) se cambian en *Configuración*.
-En Windows también puedes usar `iniciar_web.bat`.
+En Windows también puedes usar `iniciar_web.bat` (se detiene y muestra el error si algo falla, en vez de arrancar a medias).
 
 **Impresión de la boleta**
 - *Navegador*: botón "Imprimir", sirve con cualquier impresora instalada (la hoja sale a 58 u 80 mm según Configuración).

@@ -1977,3 +1977,40 @@ class ImpresionUsbTests(TestCase):
         with self.assertRaisesMessage(ErrorImpresora, "no está configurada"):
             imprimir("hola", Config(imp_vid="", imp_pid=""))
         self.assertEqual(creadas, [])
+
+
+class ArranqueWindowsTests(TestCase):
+    """Lo que el .bat necesita de Python: códigos de salida fiables y mensajes claros (el .bat en sí no se puede probar aquí)."""
+
+    def _correr(self, *orden, base):
+        import subprocess, sys
+        return subprocess.run([sys.executable, "manage.py", *orden], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                              env={**os.environ, "DB_PATH": base, "DJANGO_SETTINGS_MODULE": "config.settings"})
+
+    def test_comprobar_admin_distingue_sin_administrador_de_un_error(self):
+        from django.contrib.auth.models import User
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "b.sqlite3")
+            self.assertEqual(self._correr("migrate", "-v0", base=base).returncode, 0)
+            self.assertEqual(self._correr("comprobar_admin", base=base).returncode, 3)        # nadie: pedir el primero
+            self._correr("shell", "-c", "from django.contrib.auth.models import User; User.objects.create_user('m', password='x')", base=base)
+            self.assertEqual(self._correr("comprobar_admin", base=base).returncode, 3)        # un trabajador no basta
+            self._correr("shell", "-c", "from django.contrib.auth.models import User; User.objects.create_superuser('j', password='x')", base=base)
+            self.assertEqual(self._correr("comprobar_admin", base=base).returncode, 0)
+            self._correr("shell", "-c", "from django.contrib.auth.models import User; User.objects.update(is_active=False)", base=base)
+            self.assertEqual(self._correr("comprobar_admin", base=base).returncode, 3)        # administrador desactivado
+
+    def test_un_error_real_no_se_confunde_con_falta_de_administrador(self):
+        with tempfile.TemporaryDirectory() as d:
+            roto = os.path.join(d, "roto.sqlite3")
+            open(roto, "wb").write(os.urandom(5000))
+            codigo = self._correr("comprobar_admin", base=roto).returncode
+            self.assertNotIn(codigo, (0, 3))                                                    # el .bat lo trata como error
+
+    def test_restaurar_explica_un_archivo_bloqueado(self):
+        from unittest import mock
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        with mock.patch("caja.respaldos.restaurar", side_effect=PermissionError(13, "El proceso no tiene acceso al archivo")):
+            with self.assertRaisesMessage(CommandError, "Cierra el sistema web"):
+                call_command("restaurar", "x.sqlite3", "--si")

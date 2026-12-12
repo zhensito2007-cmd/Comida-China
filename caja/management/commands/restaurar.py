@@ -27,6 +27,10 @@ class Command(BaseCommand):
             seguridad = respaldos.restaurar(archivo)
         except respaldos.ErrorRespaldo as e:
             raise CommandError(str(e))
+        except OSError as e:          # en Windows, un archivo abierto por el sistema web no se puede reemplazar
+            raise CommandError(f"No se pudo acceder a la base de datos ({e}). Cierra el sistema web (la ventana de "
+                               "iniciar_web.bat) y vuelve a intentarlo. No se confirmó ningún cambio: revisa la carpeta "
+                               "«respaldos» por la copia «antes-de-restaurar».")
         if seguridad:
             self.stdout.write(f"Copia de seguridad de la base anterior: {seguridad}")
         self.stdout.write(self.style.SUCCESS("Base restaurada. Inicia el sistema de nuevo (aplicará las migraciones pendientes)."))
