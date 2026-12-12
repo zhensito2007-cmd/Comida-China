@@ -1,5 +1,11 @@
 # Comida-China
-Proyecto independiente de pagina para boletas y comida
+
+Sistema de punto de venta (POS) web para un local pequeño: registra ventas, emite un **comprobante interno**,
+lleva el historial, el cierre de caja y los respaldos. Pensado para restaurantes, cafeterías y comida rápida, y
+adaptable a otros negocios pequeños. Funciona en el computador de la caja, sin internet y sin servicios de pago.
+
+**Requisitos:** Python 3.12 o superior (se probó con 3.13 y Django 6.1) y las dependencias de `requirements-web.txt`
+(Django, WhiteNoise, python-escpos, pyusb). Una impresora térmica es opcional. Base de datos: SQLite (un archivo).
 
 ## Versión web (Django) — versión principal
 
@@ -23,7 +29,7 @@ Si no es administrador y entra a una sección restringida, ve una página de «s
 
 El comprobante es un **documento interno de venta**; no es una boleta electrónica válida ante el SII.
 
-Primera vez:
+Primera vez (con `iniciar_web.bat` el administrador se pide solo; a mano es así):
 
 ```
 pip install -r requirements-web.txt
@@ -35,7 +41,9 @@ python manage.py importar_pos_db ruta\a\pos.db
 python manage.py runserver
 ```
 
-Abre http://localhost:8000, entra y crea a los trabajadores en *Personal y usuarios*.
+Abre http://localhost:8000, entra y crea a los trabajadores en *Personal y usuarios* (nombre, clave y rol; un
+trabajador solo ve *Nueva venta* y *Boletas e historial*). Los datos del negocio (nombre, dirección, IVA, ancho de
+papel, impresora) se cambian en *Configuración*.
 En Windows también puedes usar `iniciar_web.bat`.
 
 **Impresión de la boleta**
@@ -53,15 +61,30 @@ Doble clic en `iniciar_web.bat`: arranca en modo local con `DEBUG=0` (sin pantal
 
 **Respaldos y restauración**
 - Se crean solos al iniciar el sistema y al cerrar la caja, y a mano en *Configuración → Respaldar ahora* o con `python manage.py respaldar`. Quedan en la carpeta `respaldos/` (los últimos 30). Son copias consistentes aunque el sistema esté en uso.
-- **Restaurar** (con el sistema web cerrado): `python manage.py restaurar ultimo` (o la ruta de un archivo). Pide que escribas `RESTAURAR` y, antes de reemplazar nada, guarda una copia de la base actual (`...-antes-de-restaurar.sqlite3`). Un archivo dañado o que no sea de este sistema se rechaza sin tocar la base.
+- **Restaurar** (con el sistema web cerrado): `python manage.py restaurar ultimo` (o la ruta de un archivo). Pide que escribas `RESTAURAR` y, antes de reemplazar nada, guarda una copia de la base actual (`...-antes-de-restaurar.sqlite3`). Antes de reemplazar nada se **valida** el archivo: integridad, tablas y columnas, historial de migraciones coherente (se rechazan las migraciones desconocidas o de una versión más nueva y las incompletas) y se prueba aplicar sus migraciones pendientes en una copia temporal. Un respaldo **antiguo** válido sí se acepta (al iniciar se actualiza solo). Un archivo dañado o ajeno se rechaza sin tocar la base. Si algo falla durante el reemplazo, se recupera sola la base anterior.
+  - *PC nuevo o base actual dañada*: también se puede restaurar. Una base dañada queda guardada tal cual como `base-danada-FECHA.sqlite3` en `respaldos/` (no se borra).
 - **Copias externas (importante):** la carpeta `respaldos/` está en el mismo computador; si este se daña o lo roban, se pierde todo junto. Copia esa carpeta fuera del PC con regularidad:
   - a un pendrive o disco externo (idealmente uno que se guarde fuera del local), o
   - a una carpeta sincronizada de la nube (Google Drive, OneDrive), o
-  - automático en Windows (Programador de tareas, cada noche): `robocopy "C:\ruta\Comida-China\respaldos" "E:\respaldos-pos" /E /XO`
+  - automático en Windows (Programador de tareas, cada noche; ejemplo sin verificar en Windows): `robocopy "C:\ruta\Comida-China\respaldos" "E:\respaldos-pos" /E /XO`
   - Los respaldos contienen ventas y cuentas de usuario: guárdalos donde solo tú accedas.
   - Para recuperar en otro PC: instala el sistema, copia un respaldo y usa `restaurar`.
 
-Pruebas automáticas: `python manage.py test`.
+Pruebas automáticas: `python manage.py test` (en Linux pasan todas; en Windows no se han ejecutado en esta revisión).
+
+**Limitaciones y pendientes (no implementado)**
+- Impresión: solo USB directo (ESC/POS) o diálogo del navegador. No hay impresión por red (puerto 9100), prueba de impresión,
+  ni apertura de cajón; los acentos dependen del modelo de impresora. No se probó con una impresora real.
+- Una venta ya incluida en un cierre no se puede anular ni corregir; falta un mecanismo de **ajuste de ventas cerradas** que
+  no modifique la original.
+- Solo se registran el usuario y la fecha de las anulaciones y los cierres; el resto de operaciones administrativas
+  (usuarios, configuración, productos) no tiene bitácora.
+- Genérico por hacer: moneda/país configurables (hoy pesos enteros e IVA incluido), «ID fiscal» en vez de RUT, lector de códigos
+  de barras, cantidades decimales, más variantes de producto, plantillas de comprobante.
+- Rendimiento: las listas grandes (p. ej. `/productos/` sin paginar, filtros por fecha sin índice) se miden bien hasta unos miles
+  de ventas; con decenas de miles las estadísticas y el panel tardan más de un segundo.
+- Solo interfaz en español. `runserver` es un modo local, no producción (ver arriba).
+- No hay inventario, mesas ni estados de pedido (decisión de alcance).
 
 **Pruebas manuales en el navegador** (lo que las pruebas automáticas no pueden ver: el token de cobro guardado en `sessionStorage`)
 1. Entra a *Nueva venta*, agrega un producto y elige «Efectivo».
