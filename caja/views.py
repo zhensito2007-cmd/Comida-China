@@ -182,6 +182,17 @@ def _respuesta_venta(v, repetida=False):
     return JsonResponse({"url": f"/boleta/{v.pk}/?auto=1", "folio": v.pk, "repetida": repetida})
 
 
+def _venta_del_token(token, usuario):
+    """Si ya hay una venta con este token: se devuelve SOLO si es de este mismo cajero (reintento legítimo);
+    si es de otro, se responde 409 sin revelar nada de ella. Sin venta previa devuelve None."""
+    previa = Venta.objects.filter(token=token).first()
+    if previa is None:
+        return None
+    if previa.cajero_id != usuario.id:
+        return JsonResponse({"error": "Ese identificador de cobro ya se usó. Actualiza la pantalla."}, status=409)
+    return _respuesta_venta(previa, repetida=True)
+
+
 @login_required
 @require_POST
 def crear_venta(request):
@@ -197,11 +208,9 @@ def crear_venta(request):
     except PedidoInvalido as e:
         return JsonResponse({"error": str(e)}, status=400)
 
-    previa = Venta.objects.filter(token=token).first()
-    if previa:
-        if previa.cajero_id != request.user.id:
-            return JsonResponse({"error": "Ese identificador de cobro ya se usó. Actualiza la pantalla."}, status=409)
-        return _respuesta_venta(previa, repetida=True)
+    respuesta = _venta_del_token(token, request.user)
+    if respuesta:
+        return respuesta
 
     try:
         lineas = _armar_lineas(datos.get("items"))
@@ -222,9 +231,9 @@ def crear_venta(request):
     try:
         with transaction.atomic():
             # Dentro de la transacción: si otra petición con el mismo token se coló, se devuelve esa venta.
-            previa = Venta.objects.filter(token=token).first()
-            if previa:
-                return _respuesta_venta(previa, repetida=True)
+            respuesta = _venta_del_token(token, request.user)
+            if respuesta:
+                return respuesta
             v = Venta.objects.create(nota=nota, metodo_pago=metodo, descuento=descuento, token=token,
                                      cajero=request.user)
             for nombre, precio, cant, menu, contenido in lineas:
@@ -233,9 +242,9 @@ def crear_venta(request):
             v.neto, v.iva, v.total = calcular_totales(subtotal - descuento, config.iva_pct)
             v.save()
     except IntegrityError:        # carrera entre dos peticiones con el mismo token (otras bases de datos)
-        previa = Venta.objects.filter(token=token).first()
-        if previa:
-            return _respuesta_venta(previa, repetida=True)
+        respuesta = _venta_del_token(token, request.user)
+        if respuesta:
+            return respuesta
         raise
     return _respuesta_venta(v)
 
@@ -247,6 +256,7 @@ def boleta(request, pk):
     return render(request, "caja/boleta.html", {
         "venta": v, "texto": texto_boleta(v, config), "papel": config.papel,
         "auto": request.GET.get("auto") == "1" and not v.anulada,
+        "repetida": request.GET.get("repetida") == "1",
         "usb": bool(config.imp_vid and config.imp_pid),
     })
 
