@@ -1925,3 +1925,55 @@ class TokenPersistenteEnPantallaTests(TestCase):
         v = Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo", cajero=self.ana)
         self.assertContains(self.client.get(f"/boleta/{v.pk}/?auto=1&repetida=1"), "Este cobro ya estaba registrado")
         self.assertNotContains(self.client.get(f"/boleta/{v.pk}/?auto=1"), "Este cobro ya estaba registrado")
+
+
+class ImpresionUsbTests(TestCase):
+    """La impresora USB se libera siempre (con o sin error); se simula escpos porque no hay impresora en las pruebas."""
+
+    def _con_impresora(self, falla_en=None):
+        import sys, types
+        from unittest import mock
+        creadas = []
+
+        class Usb:
+            def __init__(self, vid, pid):
+                self.cerrada, self.vid = False, (vid, pid)
+                creadas.append(self)
+
+            def text(self, t):
+                if falla_en == "text":
+                    raise OSError("recurso ocupado")
+
+            def cut(self):
+                pass
+
+            def close(self):
+                self.cerrada = True
+        paquete, modulo = types.ModuleType("escpos"), types.ModuleType("escpos.printer")
+        modulo.Usb = Usb
+        parche = mock.patch.dict(sys.modules, {"escpos": paquete, "escpos.printer": modulo})
+        parche.start()
+        self.addCleanup(parche.stop)
+        return creadas
+
+    def test_cierra_la_impresora_al_terminar(self):
+        from .impresion import imprimir
+        creadas = self._con_impresora()
+        imprimir("hola", Config(imp_vid="0x04b8", imp_pid="0x0202"))
+        self.assertEqual(len(creadas), 1)
+        self.assertEqual(creadas[0].vid, (0x04b8, 0x0202))
+        self.assertTrue(creadas[0].cerrada)
+
+    def test_cierra_la_impresora_tambien_si_falla_y_da_un_error_claro(self):
+        from .impresion import ErrorImpresora, imprimir
+        creadas = self._con_impresora(falla_en="text")
+        with self.assertRaisesMessage(ErrorImpresora, "No se pudo imprimir"):
+            imprimir("hola", Config(imp_vid="04b8", imp_pid="0202"))
+        self.assertTrue(creadas[0].cerrada)
+
+    def test_sin_configurar_no_intenta_abrir_nada(self):
+        from .impresion import ErrorImpresora, imprimir
+        creadas = self._con_impresora()
+        with self.assertRaisesMessage(ErrorImpresora, "no está configurada"):
+            imprimir("hola", Config(imp_vid="", imp_pid=""))
+        self.assertEqual(creadas, [])
