@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.utils.functional import cached_property
 
 
@@ -19,6 +20,7 @@ class Config(models.Model):
     papel = models.CharField("Ancho del papel", max_length=2, choices=PAPEL, default="80")
     imp_vid = models.CharField("Impresora USB: Vendor ID (hex)", max_length=8, blank=True)
     imp_pid = models.CharField("Impresora USB: Product ID (hex)", max_length=8, blank=True)
+    descuentos_trabajadores = models.BooleanField("Permitir que los trabajadores den descuentos", default=False)
 
     class Meta:
         verbose_name = "Configuración"
@@ -69,8 +71,17 @@ METODOS_PAGO = [("efectivo", "Efectivo"), ("debito", "Tarjeta de débito"),
                 ("credito", "Tarjeta de crédito"), ("transferencia", "Transferencia")]
 
 
+class VentaQuerySet(models.QuerySet):
+    def vigentes(self):
+        """Ventas no anuladas: las únicas que cuentan en totales, estadísticas y cierre."""
+        return self.filter(anulada_en__isnull=True)
+
+    def delete(self):
+        raise models.ProtectedError("Las ventas no se borran: se anulan (con motivo).", list(self[:1]))
+
+
 class Venta(models.Model):
-    """Un pedido = una boleta."""
+    """Un pedido = una boleta. Nunca se borra: si hay un error se anula (con motivo, usuario y fecha)."""
     fecha = models.DateTimeField(auto_now_add=True)
     neto = models.PositiveIntegerField(default=0)
     iva = models.PositiveIntegerField(default=0)
@@ -79,12 +90,34 @@ class Venta(models.Model):
     descuento = models.PositiveIntegerField(default=0)   # en pesos; el total ya viene con el descuento aplicado
     metodo_pago = models.CharField(max_length=15, choices=METODOS_PAGO, blank=True)   # vacío = venta anterior sin registro
     cierre = models.ForeignKey("Cierre", null=True, blank=True, on_delete=models.PROTECT, related_name="ventas")
+    # Identifica el intento de cobro: si el mismo token llega otra vez (doble clic, reintento) se devuelve esta venta
+    token = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
+    cajero = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="ventas")          # vacío = venta anterior a este registro
+    anulada_en = models.DateTimeField(null=True, blank=True)
+    anulada_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="ventas_anuladas")
+    motivo_anulacion = models.CharField(max_length=200, blank=True)
+
+    objects = VentaQuerySet.as_manager()
 
     class Meta:
         ordering = ["-id"]
 
     def __str__(self):
         return f"Venta #{self.pk}"
+
+    def delete(self, *args, **kwargs):
+        raise models.ProtectedError("Las ventas no se borran: se anulan (con motivo).", [self])
+
+    @property
+    def anulada(self):
+        return self.anulada_en is not None
+
+    @property
+    def cajero_nombre(self):
+        c = self.cajero
+        return (c.first_name or c.username) if c else ""
 
     @property
     def subtotal_bruto(self):
@@ -211,3 +244,15 @@ class Cierre(models.Model):
     @property
     def diferencia(self):
         return None if self.efectivo_contado is None else self.efectivo_contado - self.efectivo_esperado
+
+
+class BloqueoLogin(models.Model):
+    """Intentos fallidos de inicio de sesión por usuario+equipo. Se guarda en la base de datos para que el
+    bloqueo siga vigente aunque se reinicie el servidor."""
+    clave = models.CharField(max_length=200, unique=True)      # «usuario|IP»
+    fallos = models.PositiveIntegerField(default=0)
+    ultimo_fallo = models.DateTimeField(default=timezone.now)
+    bloqueado_hasta = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return self.clave

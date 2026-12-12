@@ -15,6 +15,6 @@
   </div>
   <div class="acciones">
     <button type="button" class="btn btn-secundario" onclick="this.closest('dialog').close()">Cancelar</button>
-    <button class="btn btn-primario">Guardar</button>
+    <button class="btn {% if peligro %}btn-peligro-solido{% else %}btn-primario{% endif %}">{{ boton|default:"Guardar" }}</button>
   </div>
 </form>

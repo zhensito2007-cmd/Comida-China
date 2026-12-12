@@ -20,20 +20,54 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-# DEBUG=1 (por defecto) es para desarrollo. En el local usa DEBUG=0 y define SECRET_KEY.
+# DEBUG=1 (por defecto) es solo para desarrollo en tu PC. iniciar_web.bat usa DEBUG=0.
 DEBUG = os.environ.get("DEBUG", "1") == "1"
 
-SECRET_KEY = os.environ.get("SECRET_KEY", "")
-if not SECRET_KEY:
-    if not DEBUG:
-        from django.core.exceptions import ImproperlyConfigured
-        raise ImproperlyConfigured("Con DEBUG=0 debes definir la variable de entorno SECRET_KEY (ver README).")
-    SECRET_KEY = "dev-solo-para-probar-cambiar-en-produccion"
 
-# Para usarlo desde otros aparatos del local: ALLOWED_HOSTS=* (solo en tu red interna)
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
-# Si entras por una dirección distinta a localhost (ej. http://192.168.1.50:8000) y pones HTTPS=1:
+def _clave_secreta():
+    """SECRET_KEY: variable de entorno; si no, un archivo local .secret_key (se crea una vez con DEBUG=0).
+    Solo en desarrollo (DEBUG=1) se usa una clave fija, que NO debe usarse en el local."""
+    clave = os.environ.get("SECRET_KEY", "")
+    if clave:
+        return clave
+    if DEBUG:
+        return "dev-solo-para-probar-cambiar-en-produccion"
+    archivo = Path(os.environ.get("SECRET_KEY_FILE", BASE_DIR / ".secret_key"))
+    if archivo.exists() and archivo.read_text().strip():
+        return archivo.read_text().strip()
+    import secrets
+    clave = secrets.token_urlsafe(60)
+    archivo.write_text(clave)
+    return clave
+
+
+SECRET_KEY = _clave_secreta()
+
+
+def _hosts_locales():
+    """Nombre e IPs de este mismo computador, para que los demás aparatos de la red del local puedan
+    entrar con http://<IP-de-este-PC>:8000 sin abrir el sistema a cualquier nombre (nada de «*»)."""
+    import socket
+    hosts = {"localhost", "127.0.0.1", "[::1]"}
+    try:
+        nombre = socket.gethostname()
+        hosts.add(nombre)
+        hosts.update(socket.gethostbyname_ex(nombre)[2])
+    except OSError:
+        pass
+    try:   # IP de la tarjeta de red que sale a la red local (no envía datos)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            hosts.add(s.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(hosts)
+
+
+# ALLOWED_HOSTS en el entorno (separado por comas) reemplaza la detección automática.
+_hosts = os.environ.get("ALLOWED_HOSTS", "")
+ALLOWED_HOSTS = [h.strip() for h in _hosts.split(",") if h.strip()] or _hosts_locales()
+# Si lo publicas con HTTPS desde otro dominio: CSRF_TRUSTED_ORIGINS=https://tu-dominio
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
 
@@ -87,7 +121,14 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": os.environ.get("DB_PATH", BASE_DIR / "db.sqlite3"),
+        # Varios aparatos vendiendo a la vez: WAL permite leer mientras otro escribe, IMMEDIATE ordena las
+        # escrituras (la segunda espera, hasta 20 s, en vez de fallar con «database is locked»).
+        "OPTIONS": {
+            "transaction_mode": "IMMEDIATE",
+            "timeout": 20,
+            "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+        },
     }
 }
 
@@ -129,6 +170,8 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# La sesión dura un turno (12 h por defecto). Cambiar con la variable de entorno SESSION_HORAS.
+SESSION_COOKIE_AGE = int(float(os.environ.get("SESSION_HORAS", "12")) * 3600)
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SECURE_CONTENT_TYPE_NOSNIFF = True

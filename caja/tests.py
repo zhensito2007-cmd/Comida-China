@@ -3,16 +3,22 @@ from datetime import timedelta
 import os
 import sqlite3
 import tempfile
+from django.conf import settings
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from . import reportes
 from .boleta import calcular_totales, fmt, texto_boleta
 from .forms import motivo_bloqueo
-from .models import Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
+from .models import BloqueoLogin, Categoria, Cierre, Config, DetalleVenta, Menu, MenuItem, Producto, Venta
+
+
+def _json(datos):
+    """Cuerpo de una venta; cada cobro lleva su propio token, como hace el navegador."""
+    return json.dumps({"token": __import__("uuid").uuid4().hex, **datos})
 
 
 class TotalesTests(TestCase):
@@ -42,7 +48,7 @@ class VentaTests(TestCase):
         self.te = Producto.objects.create(codigo="006", nombre="Té", precio=1000)
 
     def post(self, items, nota=""):
-        return self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items, "nota": nota}),
+        return self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items, "nota": nota}),
                                 content_type="application/json")
 
     def test_requiere_login(self):
@@ -106,7 +112,7 @@ class PanelTests(TestCase):
         te = Producto.objects.create(codigo="006", nombre="Té", precio=1000)
         arroz = Producto.objects.create(codigo="004", nombre="Arroz", precio=4500)
         for items in ([{"id": te.id, "cantidad": 3}], [{"id": arroz.id, "cantidad": 1}, {"id": te.id, "cantidad": 1}]):
-            self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
+            self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
         r = self.client.get("/panel/")
         self.assertEqual((r.context["n"], r.context["total"], r.context["promedio"]), (2, 8500, 4250))
         self.assertEqual([(p["nombre"], p["c"]) for p in r.context["top"]], [("Té", 4), ("Arroz", 1)])
@@ -182,7 +188,7 @@ class ProductosCategoriasTests(TestCase):
         self.assertEqual(Producto.objects.count(), 1)
 
     def test_editar_producto_y_precio_no_cambia_ventas_viejas(self):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 2}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 2}]}),
                          content_type="application/json")
         r = self.client.post(f"/productos/{self.arroz.pk}/editar/",
                              {"nombre": "Arroz chaufa especial", "precio": "5000", "categoria": self.menu.pk,
@@ -210,7 +216,7 @@ class ProductosCategoriasTests(TestCase):
         self.arroz.refresh_from_db()
         self.assertFalse(self.arroz.activo)
         self.assertEqual(len(self.client.get("/venta/").context["productos"]), 0)
-        r = self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
+        r = self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
                              content_type="application/json")
         self.assertEqual(r.status_code, 400)
         self.assertEqual(Venta.objects.count(), 0)
@@ -219,7 +225,7 @@ class ProductosCategoriasTests(TestCase):
         self.assertTrue(self.arroz.activo)
 
     def test_eliminar_producto_conserva_ventas(self):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": self.arroz.id, "cantidad": 1}]}),
                          content_type="application/json")
         self.client.post(f"/productos/{self.arroz.pk}/eliminar/")
         self.assertFalse(Producto.objects.exists())
@@ -272,7 +278,7 @@ class MenusTests(TestCase):
         return self.client.post("/menus/nuevo/", datos)
 
     def vender(self, items):
-        return self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
+        return self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": items}), content_type="application/json")
 
     # --- cálculo automático (ejemplos del encargo)
     def test_suma_de_componentes(self):
@@ -353,7 +359,7 @@ class MenusTests(TestCase):
     def test_venta_de_menu_guarda_contenido_y_precio_del_servidor(self):
         self.crear(filas=((1, 2), (2, 1), (4, 2)), precio_especial="15000")
         m = Menu.objects.get()
-        r = self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"menu": m.id, "cantidad": 2, "precio": 1}]}),
+        r = self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"menu": m.id, "cantidad": 2, "precio": 1}]}),
                              content_type="application/json")
         self.assertEqual(r.status_code, 200)
         v = Venta.objects.get(); d = v.detalles.get()
@@ -385,8 +391,8 @@ class MenusTests(TestCase):
 
 class VentasYComprobantesTests(TestCase):
     def setUp(self):
-        User.objects.create_user("mozo", password="x")
-        self.client.login(username="mozo", password="x")        # un trabajador (no administrador) puede vender
+        User.objects.create_user("jefe", password="x", is_staff=True)      # los descuentos son del administrador
+        self.client.login(username="jefe", password="x")
         self.arroz = Producto.objects.create(codigo="1", nombre="Arroz chaufa", precio=4000)
         self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
 
@@ -394,7 +400,7 @@ class VentasYComprobantesTests(TestCase):
         datos = {"items": items or [{"id": self.arroz.id, "cantidad": 2}, {"id": self.te.id, "cantidad": 2}],
                  "metodo_pago": "efectivo"}                      # subtotal 10.000
         datos.update(extra)
-        return self.client.post("/venta/crear/", json.dumps(datos), content_type="application/json")
+        return self.client.post("/venta/crear/", _json(datos), content_type="application/json")
 
     # --- método de pago
     def test_metodo_de_pago_es_obligatorio_y_valido(self):
@@ -592,7 +598,7 @@ class ConfiguracionTests(TestCase):
         c = Config.actual()
         self.assertEqual((c.nombre_negocio, c.papel, c.imp_vid, c.imp_pid), ("Dragón Rojo", "58", "04b8", "0e15"))
         p = Producto.objects.create(codigo="1", nombre="Té", precio=1000)
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": "efectivo", "items": [{"id": p.id, "cantidad": 1}]}),
                          content_type="application/json")
         t = texto_boleta(Venta.objects.get(), Config.actual())
         for esperado in ("Dragón Rojo", "Sr. Li", "RUT: 76.123.456-7", "Av. 123", "Tel: +56 9 1111 2222", "hola@dragonrojo.cl", "¡Vuelva pronto!"):
@@ -620,7 +626,7 @@ class EstadisticasTests(TestCase):
         self.hoy = timezone.localdate()
 
     def vender(self, items, dias_atras=0, metodo="efectivo", **extra):
-        r = self.client.post("/venta/crear/", json.dumps({"items": items, "metodo_pago": metodo, **extra}),
+        r = self.client.post("/venta/crear/", _json({"items": items, "metodo_pago": metodo, **extra}),
                              content_type="application/json")
         v = Venta.objects.latest("id")
         Venta.objects.filter(pk=v.pk).update(fecha=timezone.now() - timedelta(days=dias_atras))
@@ -685,7 +691,7 @@ class CierreTests(TestCase):
         self.te = Producto.objects.create(codigo="2", nombre="Té", precio=1000)
 
     def vender(self, n=1, metodo="efectivo"):
-        self.client.post("/venta/crear/", json.dumps({"metodo_pago": metodo, "items": [{"id": self.te.id, "cantidad": n}]}),
+        self.client.post("/venta/crear/", _json({"metodo_pago": metodo, "items": [{"id": self.te.id, "cantidad": n}]}),
                          content_type="application/json")
 
     def cerrar(self, **extra):
@@ -867,7 +873,667 @@ class SeguridadYNavegacionTests(TestCase):
 
     def test_precio_del_navegador_se_ignora(self):
         self.client.login(username="mozo", password="x")
-        r = self.client.post("/venta/crear/", json.dumps({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
+        r = self.client.post("/venta/crear/", _json({"items": [{"id": self.prod.pk, "cantidad": 1, "precio": 1}],
                                                           "metodo_pago": "efectivo"}), content_type="application/json")
         v = Venta.objects.order_by("-pk").first()
         self.assertEqual(v.total, 3000, r.content)
+
+
+class ArranqueSeguroTests(TestCase):
+    """T1: configuración de arranque en el local (se prueba en un proceso aparte con otro entorno)."""
+
+    def ajustes(self, **env):
+        import subprocess, sys
+        base = {k: v for k, v in os.environ.items() if k not in ("DEBUG", "SECRET_KEY", "ALLOWED_HOSTS", "SECRET_KEY_FILE")}
+        r = subprocess.run([sys.executable, "-c",
+                            "from config import settings as s; print(s.SECRET_KEY); print(','.join(s.ALLOWED_HOSTS)); print(s.DEBUG)"],
+                           env={**base, "DJANGO_SETTINGS_MODULE": "config.settings", **env}, capture_output=True, text=True,
+                           cwd=str(settings.BASE_DIR))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split("\n")
+
+    def test_produccion_crea_clave_propia_y_la_reutiliza(self):
+        with tempfile.TemporaryDirectory() as d:
+            archivo = os.path.join(d, "clave")
+            clave1 = self.ajustes(DEBUG="0", SECRET_KEY_FILE=archivo)[0]
+            clave2 = self.ajustes(DEBUG="0", SECRET_KEY_FILE=archivo)[0]
+            self.assertGreaterEqual(len(clave1), 50)
+            self.assertNotIn("dev-solo", clave1)
+            self.assertEqual(clave1, clave2)
+            self.assertEqual(open(archivo).read().strip(), clave1)
+
+    def test_la_variable_de_entorno_manda_sobre_el_archivo(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.ajustes(DEBUG="0", SECRET_KEY="mia", SECRET_KEY_FILE=os.path.join(d, "k"))[0], "mia")
+            self.assertFalse(os.path.exists(os.path.join(d, "k")))
+
+    def test_hosts_nunca_es_comodin_y_incluye_localhost(self):
+        hosts = self.ajustes(DEBUG="0", SECRET_KEY="x")[1].split(",")
+        self.assertNotIn("*", hosts)
+        self.assertIn("localhost", hosts)
+        self.assertIn("127.0.0.1", hosts)
+
+    def test_hosts_del_entorno_reemplazan_la_deteccion(self):
+        self.assertEqual(self.ajustes(DEBUG="0", SECRET_KEY="x", ALLOWED_HOSTS="caja.local, 192.168.1.5")[1],
+                         "caja.local,192.168.1.5")
+
+    def test_host_desconocido_es_rechazado(self):
+        with self.settings(ALLOWED_HOSTS=["localhost"]):
+            self.assertEqual(self.client.get("/login/", HTTP_HOST="malo.example.com").status_code, 400)
+
+
+class SQLiteConcurrenciaTests(TestCase):
+    """T2: base de datos en archivo real, varios hilos vendiendo a la vez (proceso aparte)."""
+
+    def test_wal_y_escrituras_simultaneas(self):
+        import subprocess, sys
+        codigo = """
+import threading, django
+django.setup()
+from django.core.management import call_command
+from django.db import connection, connections
+call_command('migrate', verbosity=0)
+from caja.models import Venta
+errores = []
+def hilo():
+    try:
+        for _ in range(25):
+            Venta.objects.create(neto=1, iva=0, total=1, metodo_pago='efectivo')
+    except Exception as e:
+        errores.append(repr(e))
+    finally:
+        connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(6)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(connection.cursor().execute('PRAGMA journal_mode').fetchone()[0], Venta.objects.count(), errores)
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "wal 150 []")
+
+
+class RespaldosTests(TestCase):
+    """T3: respaldos y restauración sobre bases SQLite reales en carpetas temporales."""
+
+    def setUp(self):
+        from unittest import mock
+        from . import respaldos
+        self.r = respaldos
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = os.path.join(self.tmp.name, "pos.sqlite3")
+        self.carpeta = os.path.join(self.tmp.name, "respaldos")
+        self.poner_base(self.base, ["uno", "dos"])
+        for p in (mock.patch.dict(os.environ, {"RESPALDOS_DIR": self.carpeta}),
+                  mock.patch.object(respaldos, "base_actual", lambda: __import__("pathlib").Path(self.base))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poner_base(self, ruta, nombres):
+        c = sqlite3.connect(ruta)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("CREATE TABLE IF NOT EXISTS caja_venta (id INTEGER PRIMARY KEY, nota TEXT)")
+        c.execute("DELETE FROM caja_venta")
+        c.executemany("INSERT INTO caja_venta (nota) VALUES (?)", [(n,) for n in nombres])
+        c.commit(); c.close()
+
+    def notas(self, ruta):
+        c = sqlite3.connect(ruta)
+        try:
+            return [r[0] for r in c.execute("SELECT nota FROM caja_venta ORDER BY id")]
+        finally:
+            c.close()
+
+    def test_respaldo_es_una_copia_completa_y_verificada(self):
+        ruta = self.r.crear_respaldo("manual")
+        self.assertTrue(ruta.name.startswith("respaldo-") and ruta.name.endswith("-manual.sqlite3"))
+        self.assertEqual(self.notas(ruta), ["uno", "dos"])
+        self.assertEqual([n for n in os.listdir(self.carpeta) if not n.endswith(".sqlite3")], [])   # sin restos -wal/-shm/.parcial
+
+    def test_conserva_solo_los_ultimos_30(self):
+        for _ in range(33):
+            self.r.crear_respaldo("manual")
+        self.assertEqual(len(self.r.listar()), 30)
+
+    def test_respaldo_sin_base_da_error_claro(self):
+        os.remove(self.base)
+        with self.assertRaises(self.r.ErrorRespaldo):
+            self.r.crear_respaldo()
+
+    def test_restaurar_recupera_datos_y_protege_la_base_actual(self):
+        ruta = self.r.crear_respaldo("manual")
+        self.poner_base(self.base, ["alterada"])
+        seguridad = self.r.restaurar(ruta)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+        self.assertEqual(self.notas(seguridad), ["alterada"])          # la base previa quedó guardada
+
+    def test_restaurar_rechaza_archivos_invalidos_sin_tocar_la_base(self):
+        basura = os.path.join(self.tmp.name, "basura.sqlite3")
+        open(basura, "wb").write(b"esto no es sqlite" * 100)
+        ajena = os.path.join(self.tmp.name, "ajena.sqlite3")
+        c = sqlite3.connect(ajena); c.execute("CREATE TABLE otra (x)"); c.commit(); c.close()
+        for malo in (basura, ajena, os.path.join(self.tmp.name, "noexiste.sqlite3")):
+            with self.assertRaises(self.r.ErrorRespaldo):
+                self.r.restaurar(malo)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_comando_restaurar_pide_confirmacion(self):
+        from unittest import mock
+        from django.core.management.base import CommandError
+        ruta = self.r.crear_respaldo("manual")
+        self.poner_base(self.base, ["alterada"])
+        with mock.patch("builtins.input", return_value="no"):
+            with self.assertRaises(CommandError):
+                call_command("restaurar", str(ruta), verbosity=0)
+        self.assertEqual(self.notas(self.base), ["alterada"])           # cancelado: no cambió nada
+        with mock.patch("builtins.input", return_value="RESTAURAR"):
+            call_command("restaurar", str(ruta), verbosity=0)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+    def test_comando_restaurar_ultimo_y_respaldar(self):
+        call_command("respaldar", motivo="prueba", verbosity=0)
+        self.poner_base(self.base, ["x"])
+        call_command("restaurar", "ultimo", si=True, verbosity=0)
+        self.assertEqual(self.notas(self.base), ["uno", "dos"])
+
+
+class RespaldosWebTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+        cls.mozo = User.objects.create_user("mozo", password="x")
+
+    def test_boton_respaldar_solo_admin(self):
+        from unittest import mock
+        from pathlib import Path
+        with mock.patch("caja.respaldos.crear_respaldo", return_value=Path("respaldo-1.sqlite3")) as m:
+            self.client.login(username="mozo", password="x")
+            self.assertEqual(self.client.post("/configuracion/respaldar/").status_code, 403)
+            self.assertEqual(m.call_count, 0)
+            self.client.login(username="jefe", password="x")
+            r = self.client.post("/configuracion/respaldar/", follow=True)
+            self.assertContains(r, "Respaldo creado")
+            m.assert_called_once_with("manual")
+
+    def test_cerrar_caja_hace_respaldo_y_si_falla_el_cierre_igual_queda(self):
+        from unittest import mock
+        from pathlib import Path
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        self.client.login(username="jefe", password="x")
+        with mock.patch("caja.respaldos.crear_respaldo", return_value=Path("r.sqlite3")) as m:
+            self.client.post("/cierre/cerrar/", {"fondo_inicial": 0})
+            m.assert_called_once_with("cierre")
+        Venta.objects.create(neto=1, iva=0, total=500, metodo_pago="efectivo")
+        with mock.patch("caja.respaldos.crear_respaldo", side_effect=OSError("disco lleno")):
+            r = self.client.post("/cierre/cerrar/", {"fondo_inicial": 0}, follow=True)
+        self.assertContains(r, "no se pudo crear el respaldo")
+        self.assertEqual(Cierre.objects.count(), 2)
+
+
+class MigracionAnulacionTests(TestCase):
+    def test_vigentes_excluye_anuladas(self):
+        u = User.objects.create_user("j", password="x", is_staff=True)
+        a = Venta.objects.create(total=100)
+        b = Venta.objects.create(total=200, anulada_en=timezone.now(), anulada_por=u, motivo_anulacion="error")
+        self.assertEqual(list(Venta.objects.vigentes()), [a])
+        self.assertTrue(b.anulada and not a.anulada)
+
+    def test_token_es_unico_pero_varias_ventas_pueden_no_tenerlo(self):
+        from django.db import IntegrityError, transaction
+        Venta.objects.create(total=1)
+        Venta.objects.create(total=2)                         # sin token (ventas antiguas): permitido
+        Venta.objects.create(total=3, token="abc")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Venta.objects.create(total=4, token="abc")
+
+
+class MigracionDatosAntiguosTests(TransactionTestCase):
+    """La migración no debe perder ni alterar ventas que ya existían."""
+
+    def test_ventas_antiguas_siguen_igual_tras_migrar(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        ex = MigrationExecutor(connection)
+        ex.migrate([("caja", "0005_cierre_contacto")])
+        try:
+            Viejo = ex.loader.project_state([("caja", "0005_cierre_contacto")]).apps.get_model("caja", "Venta")
+            Viejo.objects.create(neto=84, iva=16, total=100, metodo_pago="efectivo")
+            ex = MigrationExecutor(connection)
+            ex.migrate([("caja", "0006_anti_duplicado_anulacion")])
+            v = Venta.objects.get()
+            self.assertEqual((v.total, v.metodo_pago, v.cajero, v.token, v.anulada), (100, "efectivo", None, None, False))
+        finally:
+            MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+
+
+class AntiDuplicadoTests(TestCase):
+    """T5: un mismo cobro (token) nunca crea dos ventas; el cajero queda registrado."""
+
+    def setUp(self):
+        self.ana = User.objects.create_user("ana", password="x", first_name="Ana")
+        self.client.login(username="ana", password="x")
+        self.te = Producto.objects.create(codigo="T1", nombre="Té", precio=1000)
+
+    def cobrar(self, token="a" * 32, cantidad=1, client=None, **extra):
+        datos = {"items": [{"id": self.te.id, "cantidad": cantidad}], "metodo_pago": "efectivo", **extra}
+        if token is not None:
+            datos["token"] = token
+        return (client or self.client).post("/venta/crear/", json.dumps(datos), content_type="application/json")
+
+    def test_mismo_token_devuelve_la_misma_venta(self):
+        r1, r2 = self.cobrar(), self.cobrar()
+        self.assertEqual((r1.status_code, r2.status_code), (200, 200))
+        self.assertEqual(Venta.objects.count(), 1)
+        self.assertEqual(r1.json()["url"], r2.json()["url"])
+        self.assertFalse(r1.json()["repetida"])
+        self.assertTrue(r2.json()["repetida"])
+
+    def test_tokens_distintos_son_ventas_distintas(self):
+        self.cobrar("a" * 32); self.cobrar("b" * 32)
+        self.assertEqual(Venta.objects.count(), 2)
+
+    def test_sin_token_o_con_token_invalido_no_se_registra(self):
+        for malo in (None, "", "corto", "x" * 100, "con espacios y &/%" + "a" * 20, 12345678901234567):
+            self.assertEqual(self.cobrar(malo).status_code, 400, malo)
+        self.assertEqual(Venta.objects.count(), 0)
+
+    def test_reintento_tras_corte_recupera_la_venta_aunque_el_catalogo_haya_cambiado(self):
+        r1 = self.cobrar()                                   # la respuesta "se pierde" en el cliente
+        self.te.activo = False; self.te.precio = 5000; self.te.save()
+        r2 = self.cobrar()                                   # el reintento no falla ni crea otra
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["url"], r1.json()["url"])
+        self.assertEqual(Venta.objects.get().total, 1000)
+
+    def test_un_error_de_validacion_no_consume_el_token(self):
+        self.assertEqual(self.cobrar(cantidad=0).status_code, 400)
+        self.assertEqual(self.cobrar(cantidad=2).status_code, 200)    # corregido el pedido, el mismo token sirve
+        self.assertEqual(Venta.objects.get().total, 2000)
+
+    def test_token_de_otro_usuario_no_se_reutiliza(self):
+        self.cobrar()
+        otro = User.objects.create_user("beto", password="x")
+        c = self.client_class(); c.login(username="beto", password="x")
+        self.assertEqual(self.cobrar(client=c).status_code, 409)
+        self.assertEqual(Venta.objects.count(), 1)
+
+    def test_peticion_que_llega_justo_en_medio_no_duplica(self):
+        from unittest import mock
+        from . import views
+        original = views._armar_lineas
+
+        def colada(items):                                    # otra petición con el mismo token termina mientras esta valida
+            Venta.objects.create(total=1000, token="a" * 32, cajero=self.ana, metodo_pago="efectivo")
+            return original(items)
+        with mock.patch.object(views, "_armar_lineas", colada):
+            r = self.cobrar()
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["repetida"])
+        self.assertEqual(Venta.objects.count(), 1)
+
+    def test_se_registra_el_cajero_y_se_muestra(self):
+        self.cobrar()
+        v = Venta.objects.get()
+        self.assertEqual(v.cajero, self.ana)
+        self.assertIn("Atendió: Ana", texto_boleta(v, Config.actual()))
+        self.assertContains(self.client.get("/historial/"), "Ana")
+        self.assertContains(self.client.get(f"/boleta/{v.pk}/"), "atendió Ana")
+
+    def test_ventas_antiguas_sin_cajero_se_muestran_bien(self):
+        v = Venta.objects.create(total=100, neto=100, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=v, nombre="Algo", precio=100, cantidad=1)
+        self.assertNotIn("Atendió", texto_boleta(v, Config.actual()))
+        self.assertEqual(self.client.get("/historial/").status_code, 200)
+
+    def test_hilos_simultaneos_con_el_mismo_token_crean_una_sola_venta(self):
+        """Base de datos real en archivo y 6 peticiones a la vez con el mismo token."""
+        import subprocess, sys
+        codigo = """
+import threading, json, django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+call_command('migrate', verbosity=0)
+from django.contrib.auth.models import User
+from django.test import Client
+from caja.models import Producto, Venta
+User.objects.create_user('u', password='x')
+p = Producto.objects.create(codigo='T', nombre='Té', precio=1000)
+res = []
+def hilo():
+    c = Client(HTTP_HOST='localhost'); c.login(username='u', password='x')
+    r = c.post('/venta/crear/', json.dumps({'token': 'z' * 32, 'metodo_pago': 'efectivo', 'items': [{'id': p.id, 'cantidad': 1}]}), content_type='application/json')
+    res.append(r.status_code)
+    connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(6)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(sorted(res), Venta.objects.count())
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "[200, 200, 200, 200, 200, 200] 1")
+
+
+class CierreGrandesVolumenesTests(TestCase):
+    """T6: el cierre no depende de listas de ids y es seguro ante ventas que entran o cierres simultáneos."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+
+    def setUp(self):
+        self.client.login(username="jefe", password="x")
+
+    def test_cierra_40000_ventas(self):
+        Venta.objects.bulk_create([Venta(neto=1, iva=0, total=100 + i % 7, metodo_pago="efectivo" if i % 2 else "debito")
+                                   for i in range(40000)], batch_size=2000)
+        esperado = sum(v for v in Venta.objects.values_list("total", flat=True))
+        r = self.client.post("/cierre/cerrar/", {"fondo_inicial": 1000}, follow=True)
+        self.assertContains(r, "Caja cerrada")
+        c = Cierre.objects.get()
+        self.assertEqual((c.n_ventas, c.total), (40000, esperado))
+        self.assertEqual(Venta.objects.filter(cierre__isnull=True).count(), 0)
+        self.assertEqual(Venta.objects.filter(cierre=c).count(), 40000)
+        en_efectivo = sum(m["total"] for m in c.por_metodo if m["clave"] == "efectivo")
+        self.assertEqual(c.efectivo_esperado, 1000 + en_efectivo)
+
+    def test_venta_que_entra_durante_el_cierre_queda_para_el_siguiente(self):
+        from unittest import mock
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        original = reportes.resumen
+
+        def con_colada(ventas):
+            Venta.objects.create(neto=1, iva=0, total=777, metodo_pago="efectivo")   # llega justo en ese momento
+            return original(ventas)
+        with mock.patch.object(reportes, "resumen", con_colada):
+            self.client.post("/cierre/cerrar/", {})
+        c = Cierre.objects.get()
+        self.assertEqual((c.n_ventas, c.total), (1, 1000))
+        tardia = Venta.objects.get(total=777)
+        self.assertIsNone(tardia.cierre)
+        self.client.post("/cierre/cerrar/", {})
+        self.assertEqual(Cierre.objects.count(), 2)
+        self.assertEqual(Cierre.objects.first().total, 777)
+
+    def test_sistema_ocupado_da_mensaje_y_no_cierra_nada(self):
+        from unittest import mock
+        from django.db import OperationalError
+        Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        with mock.patch.object(Cierre.objects, "create", side_effect=OperationalError("database is locked")):
+            r = self.client.post("/cierre/cerrar/", {}, follow=True)
+        self.assertContains(r, "ocupado")
+        self.assertEqual(Cierre.objects.count(), 0)
+        self.assertEqual(Venta.objects.filter(cierre__isnull=True).count(), 1)
+
+    def test_dos_cierres_simultaneos_crean_un_solo_cierre(self):
+        import subprocess, sys
+        codigo = """
+import threading, django
+django.setup()
+from django.core.management import call_command
+from django.db import connections
+call_command('migrate', verbosity=0)
+from django.contrib.auth.models import User
+from django.test import Client
+from caja.models import Venta, Cierre
+User.objects.create_user('a', password='x', is_staff=True)
+Venta.objects.bulk_create([Venta(neto=1, iva=0, total=100, metodo_pago='efectivo') for _ in range(500)])
+res = []
+def hilo():
+    c = Client(HTTP_HOST='localhost'); c.login(username='a', password='x')
+    r = c.post('/cierre/cerrar/', {}, follow=True)
+    res.append(r.status_code)
+    connections.close_all()
+ts = [threading.Thread(target=hilo) for _ in range(2)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(res, Cierre.objects.count(), Cierre.objects.get().n_ventas, Venta.objects.filter(cierre__isnull=True).count())
+"""
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, cwd=str(settings.BASE_DIR),
+                               env={**os.environ, "DB_PATH": os.path.join(d, "t.sqlite3"), "RESPALDOS_DIR": os.path.join(d, "r"),
+                                    "DJANGO_SETTINGS_MODULE": "config.settings"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "[200, 200] 1 500 0")
+
+
+class AnulacionTests(TestCase):
+    """T7: anular con motivo, usuario y fecha; nunca borrar; las anuladas no cuentan en ningún total."""
+
+    def setUp(self):
+        self.jefe = User.objects.create_user("jefe", password="x", is_staff=True, first_name="Jefa")
+        self.mozo = User.objects.create_user("mozo", password="x")
+        self.te = Producto.objects.create(codigo="T", nombre="Té", precio=1000)
+        self.client.login(username="jefe", password="x")
+        self.v1 = self.vender(2)
+        self.v2 = self.vender(1)
+
+    def vender(self, n):
+        r = self.client.post("/venta/crear/", _json({"items": [{"id": self.te.id, "cantidad": n}], "metodo_pago": "efectivo"}),
+                             content_type="application/json")
+        return Venta.objects.get(pk=r.json()["folio"])
+
+    def anular(self, v, motivo="Se equivocó el pedido", client=None):
+        return (client or self.client).post(f"/venta/{v.pk}/anular/", {"motivo": motivo})
+
+    def test_anula_y_guarda_motivo_usuario_y_fecha(self):
+        antes = timezone.now()
+        r = self.anular(self.v1)
+        self.assertEqual(r.json(), {"ok": True})
+        v = Venta.objects.get(pk=self.v1.pk)
+        self.assertTrue(v.anulada)
+        self.assertEqual((v.motivo_anulacion, v.anulada_por), ("Se equivocó el pedido", self.jefe))
+        self.assertGreaterEqual(v.anulada_en, antes)
+        self.assertEqual(Venta.objects.count(), 2)            # no se borra
+
+    def test_el_motivo_es_obligatorio(self):
+        for malo in ("", "   ", "ok", "a b"):
+            r = self.anular(self.v1, malo)
+            self.assertEqual(r.status_code, 422, malo)
+        self.assertFalse(Venta.objects.get(pk=self.v1.pk).anulada)
+
+    def test_el_trabajador_no_puede_anular(self):
+        c = self.client_class(); c.login(username="mozo", password="x")
+        self.assertEqual(self.anular(self.v1, client=c).status_code, 403)
+        self.assertEqual(c.get(f"/venta/{self.v1.pk}/anular/").status_code, 403)
+        self.assertFalse(Venta.objects.get(pk=self.v1.pk).anulada)
+        self.assertNotContains(c.get(f"/boleta/{self.v1.pk}/"), "Anular venta")
+
+    def test_no_se_anula_dos_veces_ni_una_venta_cerrada(self):
+        self.anular(self.v1)
+        r = self.anular(self.v1, "otro motivo distinto")
+        self.assertEqual(r.status_code, 422)
+        self.assertContains(r, "ya está anulada", status_code=422)
+        self.assertEqual(Venta.objects.get(pk=self.v1.pk).motivo_anulacion, "Se equivocó el pedido")   # no se pisa
+        self.client.post("/cierre/cerrar/", {})
+        r = self.anular(self.v2)
+        self.assertContains(r, "ya pertenece al cierre", status_code=422)
+        self.assertFalse(Venta.objects.get(pk=self.v2.pk).anulada)
+        self.assertContains(self.client.get(f"/boleta/{self.v2.pk}/"), "ya no se puede anular")
+
+    def test_la_anulada_no_cuenta_en_panel_historial_estadisticas_ni_cierre(self):
+        self.anular(self.v1)                                  # v1 = 2.000, v2 = 1.000
+        self.assertEqual(self.client.get("/panel/").context["total"], 1000)
+        h = self.client.get("/historial/")
+        self.assertEqual((h.context["n"], h.context["total"], h.context["n_anuladas"]), (1, 1000, 1))
+        self.assertContains(h, "ANULADA")
+        hoy = timezone.localdate().isoformat()
+        e = self.client.get(f"/estadisticas/?desde={hoy}&hasta={hoy}")
+        self.assertEqual((e.context["resumen"]["n"], e.context["resumen"]["total"]), (1, 1000))
+        self.assertEqual([p["c"] for p in e.context["productos"]], [1])
+        c = self.client.get("/cierre/")
+        self.assertEqual((c.context["resumen"]["n"], c.context["resumen"]["total"]), (1, 1000))
+        self.client.post("/cierre/cerrar/", {"fondo_inicial": 500})
+        cierre = Cierre.objects.get()
+        self.assertEqual((cierre.n_ventas, cierre.total, cierre.efectivo_esperado), (1, 1000, 1500))
+        self.assertEqual(Venta.objects.filter(cierre=cierre).count(), 2)     # la anulada también queda cerrada
+
+    def test_cierre_con_solo_ventas_anuladas_no_se_cierra(self):
+        self.anular(self.v1); self.anular(self.v2)
+        r = self.client.post("/cierre/cerrar/", {}, follow=True)
+        self.assertContains(r, "No hay ventas por cerrar")
+        self.assertEqual(Cierre.objects.count(), 0)
+
+    def test_comprobante_de_anulada_lo_dice(self):
+        self.anular(self.v1)
+        v = Venta.objects.get(pk=self.v1.pk)
+        texto = texto_boleta(v, Config.actual())
+        self.assertIn("VENTA ANULADA", texto)
+        self.assertIn("Motivo: Se equivocó el pedido", texto)
+        for linea in texto.splitlines():
+            self.assertLessEqual(len(linea), Config.actual().columnas)
+        self.assertNotIn("VENTA ANULADA", texto_boleta(Venta.objects.get(pk=self.v2.pk), Config.actual()))
+        r = self.client.get(f"/boleta/{v.pk}/?auto=1")
+        self.assertContains(r, "Venta anulada")
+        self.assertNotContains(r, "window.print(), 300")      # una anulada no se imprime sola
+
+
+class DescuentosPermisoTests(TestCase):
+    def setUp(self):
+        self.jefe = User.objects.create_user("jefe", password="x", is_staff=True)
+        self.mozo = User.objects.create_user("mozo", password="x")
+        self.te = Producto.objects.create(codigo="T", nombre="Té", precio=1000)
+
+    def vender(self, user, desc):
+        c = self.client_class(); c.login(username=user, password="x")
+        return c.post("/venta/crear/", _json({"items": [{"id": self.te.id, "cantidad": 2}], "metodo_pago": "efectivo",
+                                              "descuento": desc}), content_type="application/json")
+
+    def test_por_defecto_solo_el_administrador_da_descuentos(self):
+        self.assertFalse(Config.actual().descuentos_trabajadores)
+        r = self.vender("mozo", {"tipo": "monto", "valor": 500})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(Venta.objects.count(), 0)
+        self.assertEqual(self.vender("jefe", {"tipo": "monto", "valor": 500}).status_code, 200)
+        self.assertEqual(Venta.objects.get().descuento, 500)
+
+    def test_el_trabajador_vende_normal_sin_descuento(self):
+        self.assertEqual(self.vender("mozo", {"tipo": "monto", "valor": 0}).status_code, 200)
+        self.assertEqual(self.vender("mozo", None).status_code, 200)
+        self.assertEqual(Venta.objects.count(), 2)
+
+    def test_la_pantalla_oculta_el_descuento_al_trabajador(self):
+        c = self.client_class(); c.login(username="mozo", password="x")
+        self.assertNotContains(c.get("/venta/"), 'id="desc-valor"')
+        self.client.login(username="jefe", password="x")
+        self.assertContains(self.client.get("/venta/"), 'id="desc-valor"')
+
+    def test_el_administrador_puede_habilitarlo_para_trabajadores(self):
+        self.client.login(username="jefe", password="x")
+        datos = {"nombre_negocio": "X", "iva_pct": "19", "papel": "80", "descuentos_trabajadores": "on"}
+        self.assertEqual(self.client.post("/configuracion/", datos).status_code, 302)
+        self.assertTrue(Config.actual().descuentos_trabajadores)
+        self.assertEqual(self.vender("mozo", {"tipo": "porcentaje", "valor": 10}).status_code, 200)
+        self.assertEqual(Venta.objects.get().descuento, 200)
+
+
+class VentasProtegidasTests(TestCase):
+    """T8: las ventas no se editan ni se borran, ni desde el administrador de Django ni desde el código."""
+
+    def setUp(self):
+        self.root = User.objects.create_superuser("root", password="x")
+        self.v = Venta.objects.create(neto=1, iva=0, total=1000, metodo_pago="efectivo")
+        DetalleVenta.objects.create(venta=self.v, nombre="Té", precio=1000, cantidad=1)
+        self.client.login(username="root", password="x")
+
+    def test_admin_de_django_solo_consulta(self):
+        self.assertEqual(self.client.get("/admin/caja/venta/").status_code, 200)
+        self.assertEqual(self.client.get(f"/admin/caja/venta/{self.v.pk}/change/").status_code, 200)     # modo consulta
+        r = self.client.post(f"/admin/caja/venta/{self.v.pk}/change/", {"total": 1, "neto": 1, "iva": 0})
+        self.assertIn(r.status_code, (302, 403))
+        self.assertEqual(Venta.objects.get().total, 1000)
+        self.assertEqual(self.client.get(f"/admin/caja/venta/{self.v.pk}/delete/").status_code, 403)
+        self.assertEqual(self.client.post(f"/admin/caja/venta/{self.v.pk}/delete/", {"post": "yes"}).status_code, 403)
+        self.assertEqual(self.client.get("/admin/caja/venta/add/").status_code, 403)
+        self.assertEqual(Venta.objects.count(), 1)
+        self.assertNotContains(self.client.get(f"/admin/caja/venta/{self.v.pk}/change/"), "Guardar")
+
+    def test_no_se_puede_borrar_desde_el_codigo(self):
+        from django.db.models import ProtectedError
+        with self.assertRaises(ProtectedError):
+            self.v.delete()
+        with self.assertRaises(ProtectedError):
+            Venta.objects.all().delete()
+        self.assertEqual((Venta.objects.count(), DetalleVenta.objects.count()), (1, 1))
+
+    def test_productos_y_categorias_siguen_editables_en_el_admin(self):
+        p = Producto.objects.create(codigo="X", nombre="Algo", precio=100)
+        self.assertEqual(self.client.get(f"/admin/caja/producto/{p.pk}/change/").status_code, 200)
+        self.assertEqual(self.client.get("/admin/caja/categoria/").status_code, 200)
+
+
+class LoginSeguroTests(TestCase):
+    """T9: 5 fallos seguidos bloquean 5 minutos; el bloqueo vive en la base de datos (sobrevive a reinicios)."""
+
+    def setUp(self):
+        self.u = User.objects.create_user("ana", password="Clave-correcta-1", first_name="Ana")
+
+    def entrar(self, usuario="ana", clave="mala", ip="10.0.0.1", client=None):
+        return (client or self.client_class()).post("/login/", {"username": usuario, "password": clave}, REMOTE_ADDR=ip)
+
+    def test_cinco_fallos_bloquean_aunque_luego_la_clave_sea_correcta(self):
+        for _ in range(4):
+            self.assertEqual(self.entrar().status_code, 200)
+        r = self.entrar()                                   # el quinto fallo activa el bloqueo
+        self.assertContains(r, "Demasiados intentos", status_code=429)
+        c = self.client_class()
+        r = self.entrar(clave="Clave-correcta-1", client=c)
+        self.assertContains(r, "Demasiados intentos", status_code=429)
+        self.assertNotIn("_auth_user_id", c.session)        # no se inició sesión
+
+    def test_el_bloqueo_esta_en_la_base_de_datos_y_dura_5_minutos(self):
+        for _ in range(5):
+            self.entrar()
+        b = BloqueoLogin.objects.get(clave="ana|10.0.0.1")
+        espera = (b.bloqueado_hasta - timezone.now()).total_seconds()
+        self.assertTrue(240 < espera <= 300, espera)
+        # «Reinicio»: otro cliente y ningún estado en memoria: sigue bloqueado
+        self.assertEqual(self.entrar(clave="Clave-correcta-1", client=self.client_class()).status_code, 429)
+
+    def test_pasado_el_bloqueo_se_puede_entrar_y_se_limpia(self):
+        for _ in range(5):
+            self.entrar()
+        BloqueoLogin.objects.update(bloqueado_hasta=timezone.now() - timedelta(seconds=1))
+        r = self.entrar(clave="Clave-correcta-1")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(BloqueoLogin.objects.count(), 0)
+
+    def test_un_acierto_reinicia_la_cuenta(self):
+        for _ in range(4):
+            self.entrar()
+        self.assertEqual(self.entrar(clave="Clave-correcta-1").status_code, 302)
+        for _ in range(4):
+            self.assertEqual(self.entrar().status_code, 200)      # vuelve a empezar: aún sin bloqueo
+
+    def test_fallos_antiguos_no_cuentan(self):
+        for _ in range(4):
+            self.entrar()
+        BloqueoLogin.objects.update(ultimo_fallo=timezone.now() - timedelta(minutes=20))
+        self.assertEqual(self.entrar().status_code, 200)
+        self.assertEqual(BloqueoLogin.objects.get().fallos, 1)
+
+    def test_el_bloqueo_es_por_usuario_y_equipo(self):
+        for _ in range(5):
+            self.entrar()
+        self.assertEqual(self.entrar(ip="10.0.0.2", clave="Clave-correcta-1").status_code, 302)   # otro equipo entra
+        User.objects.create_user("beto", password="Clave-correcta-2")
+        self.assertEqual(self.entrar("beto", "Clave-correcta-2").status_code, 302)               # otro usuario, mismo equipo
+        self.assertEqual(self.entrar("ANA ", "x").status_code, 429)                                 # mayúsculas/espacios: igual clave
+
+    def test_usuario_inexistente_se_trata_igual(self):
+        for _ in range(4):
+            r = self.entrar("fantasma")
+            self.assertContains(r, "Usuario o contraseña incorrectos")
+        self.assertContains(self.entrar("fantasma"), "Demasiados intentos", status_code=429)
+
+    def test_el_administrador_de_django_usa_el_mismo_login(self):
+        r = self.client.get("/admin/login/?next=/admin/")
+        self.assertRedirects(r, "/login/?next=/admin/", fetch_redirect_response=False)
+
+    def test_la_sesion_dura_12_horas(self):
+        self.assertEqual(settings.SESSION_COOKIE_AGE, 12 * 3600)
+        r = self.entrar(clave="Clave-correcta-1")
+        self.assertEqual(r.cookies["sessionid"]["max-age"], 12 * 3600)

@@ -22,13 +22,26 @@ class ProductoAdmin(admin.ModelAdmin):
     list_editable = ["precio", "activo"]
 
 
-class DetalleInline(admin.TabularInline):
+class SoloLectura:
+    """Las ventas son un registro contable: en el administrador de Django solo se consultan.
+    Para corregir un error se usa «Anular venta» (con motivo) en el sistema."""
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class DetalleInline(SoloLectura, admin.TabularInline):
     model = DetalleVenta
     extra = 0
 
 
 @admin.register(Venta)
-class VentaAdmin(admin.ModelAdmin):
-    list_display = ["id", "fecha", "total", "nota"]
+class VentaAdmin(SoloLectura, admin.ModelAdmin):
+    list_display = ["id", "fecha", "total", "metodo_pago", "cajero", "anulada_en"]
     date_hierarchy = "fecha"
     inlines = [DetalleInline]

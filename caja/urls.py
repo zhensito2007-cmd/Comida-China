@@ -7,6 +7,7 @@ urlpatterns = [
     path("panel/", views.panel, name="panel"),
     path("venta/", views.venta, name="venta"),
     path("venta/crear/", views.crear_venta, name="crear_venta"),
+    path("venta/<int:pk>/anular/", views.venta_anular, name="venta_anular"),
     path("boleta/<int:pk>/", views.boleta, name="boleta"),
     path("boleta/<int:pk>/imprimir/", views.imprimir_usb, name="imprimir_usb"),
     path("productos/", views.productos, name="productos"),
@@ -33,5 +34,6 @@ urlpatterns = [
     path("cierre/cerrar/", views_gestion.cierre_cerrar, name="cierre_cerrar"),
     path("cierre/<int:pk>/", views_gestion.cierre_detalle, name="cierre_detalle"),
     path("configuracion/", views_gestion.configuracion, name="configuracion"),
+    path("configuracion/respaldar/", views_gestion.respaldo_ahora, name="respaldo_ahora"),
     path("historial/", views.historial, name="historial"),
 ]

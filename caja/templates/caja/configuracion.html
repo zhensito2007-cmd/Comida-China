@@ -17,6 +17,19 @@
     {% for c in form %}{% if c.name == "imp_vid" or c.name == "imp_pid" %}
     <div class="campo{% if c.errors %} con-error{% endif %}"><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{% if c.errors %}<small class="error">{{ c.errors|join:" " }}</small>{% endif %}</div>{% endif %}{% endfor %}
   </section>
+  <section class="tarjeta" style="margin-bottom:16px"><h2>Permisos</h2>
+    {% for c in form %}{% if c.name == "descuentos_trabajadores" %}
+    <div class="campo check"><label>{{ c }} {{ c.label }}</label></div>
+    <p class="ayuda" style="margin:0">Apagado: solo los administradores dan descuentos. Las anulaciones de ventas son siempre solo del administrador.</p>{% endif %}{% endfor %}
+  </section>
   <button class="btn btn-primario btn-grande">Guardar configuración</button>
 </form>
+<section class="tarjeta" style="max-width:760px;margin-top:24px"><h2>Respaldos de la base de datos</h2>
+  <p class="ayuda" style="margin-top:0">Se crean solos al iniciar el sistema y al cerrar la caja (se guardan los últimos 30 en la carpeta «respaldos»).
+    Copia esa carpeta a un pendrive o a la nube de vez en cuando: si el computador se daña, los respaldos de adentro se pierden con él.</p>
+  <form method="post" action="{% url 'respaldo_ahora' %}" style="margin-bottom:12px">{% csrf_token %}<button class="btn btn-secundario">Respaldar ahora</button></form>
+  {% if respaldos %}<table class="tabla"><thead><tr><th>Archivo</th><th class="der">Tamaño</th></tr></thead><tbody>
+    {% for r in respaldos %}<tr><td>{{ r.nombre }}</td><td class="der">{{ r.kb }} KB</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="ayuda">Aún no hay respaldos.</p>{% endif %}
+</section>
 {% endblock %}

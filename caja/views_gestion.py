@@ -3,13 +3,13 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Max, Min
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import reportes
+from . import reportes, respaldos
 from .forms import CierreForm, ConfigForm, UsuarioForm, motivo_bloqueo
 from .models import Cierre, Config, Venta
 from .views import _fecha, _modal, admin_requerido
@@ -56,7 +56,7 @@ def estadisticas(request):
     agrupar = request.GET.get("agrupar", "dia")
     if agrupar not in ("dia", "semana", "mes"):
         agrupar = "dia"
-    ventas = Venta.objects.filter(fecha__date__gte=desde, fecha__date__lte=hasta)
+    ventas = Venta.objects.vigentes().filter(fecha__date__gte=desde, fecha__date__lte=hasta)
     productos, menus = reportes.mas_vendidos(ventas)
     metodos = reportes.por_metodo(ventas)
     resumen = reportes.resumen(ventas)
@@ -76,7 +76,7 @@ def _abiertas():
 
 @admin_requerido
 def cierre(request):
-    abiertas = _abiertas()
+    abiertas = _abiertas().vigentes()
     limites = abiertas.aggregate(desde=Min("fecha"), hasta=Max("fecha"))
     metodos = reportes.por_metodo(abiertas)
     return render(request, "caja/cierre.html", {
@@ -94,23 +94,35 @@ def cierre_cerrar(request):
     if not form.is_valid():
         messages.error(request, "Revisa los montos del cierre: " + " ".join(e for l in form.errors.values() for e in l))
         return redirect("cierre")
-    with transaction.atomic():
-        ids = list(_abiertas().values_list("pk", flat=True))
-        if not ids:
-            messages.error(request, "No hay ventas por cerrar.")
-            return redirect("cierre")
-        ventas = Venta.objects.filter(pk__in=ids)              # solo las que se vieron al cerrar
-        limites = ventas.aggregate(desde=Min("fecha"), hasta=Max("fecha"))
-        resumen, metodos = reportes.resumen(ventas), reportes.por_metodo(ventas)
-        fondo = form.cleaned_data["fondo_inicial"] or 0
-        en_efectivo = next(m["total"] for m in metodos if m["clave"] == "efectivo")
-        c = Cierre.objects.create(
-            usuario=request.user, desde=limites["desde"], hasta=limites["hasta"], n_ventas=resumen["n"],
-            total=resumen["total"], descuentos=resumen["descuentos"], por_metodo=metodos, fondo_inicial=fondo,
-            efectivo_esperado=fondo + en_efectivo, efectivo_contado=form.cleaned_data["efectivo_contado"],
-            nota=form.cleaned_data["nota"])
-        ventas.update(cierre=c)
+    try:
+        with transaction.atomic():
+            # Se cierra todo lo registrado hasta la última venta abierta que se ve aquí; una venta que entre
+            # después queda para el próximo cierre. Se actualiza por rango (no por lista de ids), así funciona
+            # igual con 10 que con 100.000 ventas.
+            tope = _abiertas().aggregate(m=Max("pk"))["m"]
+            ventas = _abiertas().filter(pk__lte=tope) if tope else Venta.objects.none()
+            vigentes = ventas.vigentes()
+            if not vigentes.exists():
+                messages.error(request, "No hay ventas por cerrar.")
+                return redirect("cierre")
+            limites = vigentes.aggregate(desde=Min("fecha"), hasta=Max("fecha"))
+            resumen, metodos = reportes.resumen(vigentes), reportes.por_metodo(vigentes)
+            fondo = form.cleaned_data["fondo_inicial"] or 0
+            en_efectivo = next(m["total"] for m in metodos if m["clave"] == "efectivo")
+            c = Cierre.objects.create(
+                usuario=request.user, desde=limites["desde"], hasta=limites["hasta"], n_ventas=resumen["n"],
+                total=resumen["total"], descuentos=resumen["descuentos"], por_metodo=metodos, fondo_inicial=fondo,
+                efectivo_esperado=fondo + en_efectivo, efectivo_contado=form.cleaned_data["efectivo_contado"],
+                nota=form.cleaned_data["nota"])
+            ventas.update(cierre=c)
+    except OperationalError:
+        messages.error(request, "El sistema está ocupado con otra operación. Espera unos segundos e inténtalo de nuevo.")
+        return redirect("cierre")
     messages.success(request, f"Caja cerrada: cierre N° {c.pk}.")
+    try:
+        respaldos.crear_respaldo("cierre")
+    except Exception as e:     # el cierre ya quedó guardado; solo se avisa
+        messages.warning(request, f"El cierre se guardó, pero no se pudo crear el respaldo automático: {e}")
     return redirect("cierre_detalle", pk=c.pk)
 
 
@@ -128,4 +140,16 @@ def configuracion(request):
         form.save()
         messages.success(request, "Configuración guardada. Los próximos comprobantes usarán estos datos.")
         return redirect("configuracion")
-    return render(request, "caja/configuracion.html", {"form": form}, status=422 if request.method == "POST" else 200)
+    return render(request, "caja/configuracion.html", {"form": form, "respaldos": respaldos.listar()[:8]},
+                  status=422 if request.method == "POST" else 200)
+
+
+@admin_requerido
+@require_POST
+def respaldo_ahora(request):
+    try:
+        ruta = respaldos.crear_respaldo("manual")
+        messages.success(request, f"Respaldo creado: {ruta.name}")
+    except respaldos.ErrorRespaldo as e:
+        messages.error(request, f"No se pudo respaldar: {e}")
+    return redirect("configuracion")
