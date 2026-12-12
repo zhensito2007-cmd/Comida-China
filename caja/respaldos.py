@@ -74,6 +74,7 @@ def validar_respaldo(ruta):
         if imprescindible not in validas:
             raise ErrorRespaldo(f"El respaldo no tiene la migración {imprescindible[0]}.{imprescindible[1]}: "
                                 "no corresponde a una base de este sistema.")
+    _validar_historial(validas, columnas)
     faltan = []
     for tabla, cols in _esquema_esperado(validas).items():
         if tabla not in columnas:
@@ -83,6 +84,31 @@ def validar_respaldo(ruta):
     if faltan:
         raise ErrorRespaldo("El respaldo está incompleto o es incompatible (falta: " + ", ".join(faltan[:5])
                             + ("…" if len(faltan) > 5 else "") + ").")
+
+
+def _validar_historial(validas, columnas):
+    """Coherencia entre `django_migrations` y el esquema físico (Lanza ErrorRespaldo):
+    1) cada migración registrada tiene registradas TODAS sus dependencias (como `check_consistent_history`);
+    2) no existen tablas ni columnas que solo crea una migración que NO está registrada. Un respaldo antiguo
+       legítimo no las tiene (su esquema es anterior); uno al que le borraron el registro sí."""
+    from django.db.migrations.loader import MigrationLoader
+    grafo = MigrationLoader(None, ignore_no_migrations=True).graph
+    sin_registro = sorted({f"{a}.{n}" for k in validas for a, n in grafo.forwards_plan(k) if (a, n) not in validas})
+    if sin_registro:
+        raise ErrorRespaldo("El historial de migraciones del respaldo es inconsistente (faltan registros: "
+                            + ", ".join(sin_registro[:3]) + ("…" if len(sin_registro) > 3 else "") + ").")
+    esperado = _esquema_esperado(validas)
+    sobran = []
+    for tabla, cols in _esquema_esperado(set(grafo.nodes)).items():
+        if tabla not in esperado:
+            if tabla in columnas:
+                sobran.append(f"tabla {tabla}")
+        elif tabla in columnas:
+            sobran += [f"{tabla}.{c}" for c in sorted((cols - esperado[tabla]) & columnas[tabla])]
+    if sobran:
+        raise ErrorRespaldo("El historial de migraciones del respaldo es inconsistente: el esquema contiene "
+                            + ", ".join(sobran[:5]) + ("…" if len(sobran) > 5 else "")
+                            + " pero la migración que lo crea no está registrada.")
 
 
 def _copiar(origen, destino, un_solo_archivo=False):

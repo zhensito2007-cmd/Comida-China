@@ -1107,6 +1107,44 @@ class RespaldosTests(TestCase):
                 self.r.restaurar(ruta)
         self.assertBaseIntacta()
 
+    # ---- 4b. coherencia del historial de migraciones con el esquema físico
+    def _sin_registro(self, nombre, *migraciones):
+        ruta = self.nueva(nombre)
+        for app, mig in migraciones:
+            self.sql(ruta, f"DELETE FROM django_migrations WHERE app='{app}' AND name='{mig}'")
+        return ruta
+
+    def test_migracion_reciente_sin_registro_pero_con_su_tabla_se_rechaza(self):
+        """Base completa a la que se le borró el registro de caja.0007; la tabla que creó sigue ahí."""
+        ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"))
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_bloqueologin"):
+            self.r.validar_respaldo(ruta)
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
+            self.r.restaurar(ruta)
+        self.assertBaseIntacta()
+
+    def test_migraciones_sin_registro_pero_con_sus_columnas_se_rechazan(self):
+        ruta = self._sin_registro("sin_0006.sqlite3", ("caja", "0006_anti_duplicado_anulacion"),
+                                  ("caja", "0007_bloqueo_login"))
+        self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # solo quedan las columnas de la 0006
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "motivo_anulacion"):
+            self.r.validar_respaldo(ruta)
+
+    def test_migracion_registrada_sin_sus_dependencias_se_rechaza(self):
+        dentro_de_caja = self._sin_registro("sin_0003.sqlite3", ("caja", "0003_menus"))
+        entre_apps = self._sin_registro("sin_contenttypes.sqlite3", ("contenttypes", "0001_initial"))
+        for ruta, texto in ((dentro_de_caja, "caja.0003_menus"), (entre_apps, "contenttypes.0001_initial")):
+            with self.subTest(texto), self.assertRaisesMessage(self.r.ErrorRespaldo, texto):
+                self.r.validar_respaldo(ruta)
+        with self.assertRaises(self.r.ErrorRespaldo):
+            self.r.restaurar(dentro_de_caja)
+        self.assertBaseIntacta()
+
+    def test_historial_coherente_se_acepta_completo_y_en_cada_version_anterior(self):
+        """Sin falsos rechazos: la base completa y la de la versión anterior (caja 0005) siguen siendo válidas."""
+        self.r.validar_respaldo(self.completa)
+        self.r.validar_respaldo(self.antigua)
+
     # ---- 5. la base original permanece intacta si la restauración falla
     def test_si_falla_la_restauracion_se_recupera_la_base_anterior(self):
         from unittest import mock
