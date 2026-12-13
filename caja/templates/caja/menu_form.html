@@ -35,7 +35,7 @@
 <script>
 const opciones = JSON.parse(document.getElementById("datos-opciones").textContent);
 const porValor = Object.fromEntries(opciones.map(o => [o.v, o]));
-const fmt = n => "$" + n.toLocaleString("es-CL");
+const fmt = dinero;
 const cont = document.getElementById("filas");
 
 function nuevaFila(v = "", cant = 1) {

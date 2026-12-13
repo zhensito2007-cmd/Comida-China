@@ -36,16 +36,16 @@
       <thead><tr><th>Producto o menú</th><th class="der">Cant.</th><th class="der">Precio</th><th class="der">Subtotal</th></tr></thead><tbody>
       {% for d in venta.detalles.all %}<tr>
         <td><b>{{ d.nombre }}</b>{% for t in d.contenido_lineas %}<div class="contenido-menu">· {{ t }}</div>{% endfor %}</td>
-        <td class="der">{{ d.cantidad }}</td><td class="der">{{ d.precio|peso }}</td><td class="der">{{ d.subtotal|peso }}</td></tr>{% endfor %}
+        <td class="der">{{ d.cantidad }}</td><td class="der">{{ d.precio|peso:config_negocio }}</td><td class="der">{{ d.subtotal|peso:config_negocio }}</td></tr>{% endfor %}
       </tbody></table>
     <div style="padding:6px 18px 18px">
       {% if venta.nota %}<p class="ayuda" style="margin-top:8px">Nota: {{ venta.nota }}</p>{% endif %}
       <div class="totales">
-        {% if venta.descuento %}<div><span>Subtotal</span><span>{{ venta.subtotal_bruto|peso }}</span></div>
-        <div><span>Descuento</span><span>-{{ venta.descuento|peso }}</span></div>{% endif %}
-        {% if venta.iva %}<div class="ayuda"><span>Neto</span><span>{{ venta.neto|peso }}</span></div>
-        <div class="ayuda"><span>IVA incluido</span><span>{{ venta.iva|peso }}</span></div>{% endif %}
-        <div class="grande"><span>Total pagado</span><span>{{ venta.total|peso }}</span></div>
+        {% if venta.descuento %}<div><span>Subtotal</span><span>{{ venta.subtotal_bruto|peso:config_negocio }}</span></div>
+        <div><span>Descuento</span><span>-{{ venta.descuento|peso:config_negocio }}</span></div>{% endif %}
+        {% if venta.iva %}<div class="ayuda"><span>{% if venta.impuesto_incluido %}Neto{% else %}Subtotal neto{% endif %}</span><span>{{ venta.neto|peso:config_negocio }}</span></div>
+        <div class="ayuda"><span>{{ etiqueta_impuesto }}</span><span>{{ venta.iva|peso:config_negocio }}</span></div>{% endif %}
+        <div class="grande"><span>Total pagado</span><span>{{ venta.total|peso:config_negocio }}</span></div>
         <div><span>Método de pago</span><span>{{ venta.metodo_nombre }}</span></div>
       </div>
     </div>

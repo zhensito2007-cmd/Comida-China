@@ -1,4 +1,5 @@
 {% extends "caja/base.html" %}
+{% load formato %}
 {% block title %}Nueva venta{% endblock %}
 {% block head %}
 <style>
@@ -31,7 +32,7 @@
 <div class="cabecera"><div><h1>Nueva venta</h1><p>Busca o toca los productos para armar el pedido.</p></div></div>
 <div class="pos">
   <section>
-    <input type="text" id="buscar" class="buscar" placeholder="Buscar producto o menú…" autocomplete="off">
+    <input type="text" id="buscar" class="buscar" placeholder="Buscar por nombre o código…" autocomplete="off">
     <div class="chips" id="tabs"></div>
     <div class="grid" id="grid"></div>
   </section>
@@ -39,15 +40,16 @@
     <h2>Pedido</h2>
     <div id="lineas"></div>
     <div class="calculo">
-      <div class="fila-calc"><span>Subtotal</span><b id="subtotal">$0</b></div>
+      <div class="fila-calc"><span>Subtotal</span><b id="subtotal">{{ 0|peso:config_negocio }}</b></div>
       {% if puede_descontar %}
       <div class="fila-calc"><span>Descuento</span>
-        <span class="desc-ctl"><select id="desc-tipo" aria-label="Tipo de descuento"><option value="monto">$</option><option value="porcentaje">%</option></select>
+        <span class="desc-ctl"><select id="desc-tipo" aria-label="Tipo de descuento"><option value="monto">{{ config_negocio.moneda_simbolo }}</option><option value="porcentaje">%</option></select>
         <input type="number" id="desc-valor" min="0" placeholder="0" aria-label="Valor del descuento"></span></div>
       <div class="fila-calc" id="fila-desc" style="display:none"><span class="ayuda">Descuento aplicado</span><b id="desc-monto"></b></div>
       {% endif %}
+      <div class="fila-calc" id="fila-imp" style="display:none"><span id="imp-nombre"></span><b id="imp-monto"></b></div>
     </div>
-    <div class="total"><span>Total</span><span id="total">$0</span></div>
+    <div class="total"><span>Total</span><span id="total">{{ 0|peso:config_negocio }}</span></div>
     <div class="campo" style="margin-bottom:8px"><label>Método de pago</label></div>
     <div class="pagos" id="pagos">
       <button type="button" class="btn btn-secundario" data-metodo="efectivo">Efectivo</button>
@@ -55,7 +57,7 @@
       <button type="button" class="btn btn-secundario" data-metodo="debito">Tarjeta débito</button>
       <button type="button" class="btn btn-secundario" data-metodo="credito">Tarjeta crédito</button>
     </div>
-    <div class="vuelto" id="vuelto-caja" style="display:none"><input type="number" id="paga-con" min="0" placeholder="Paga con $"><span id="vuelto"></span></div>
+    <div class="vuelto" id="vuelto-caja" style="display:none"><input type="number" id="paga-con" min="0" placeholder="Paga con {{ config_negocio.moneda_simbolo }}"><span id="vuelto"></span></div>
     <input type="text" id="nota" placeholder="Nota (mesa, nombre, para llevar)" style="margin-bottom:10px">
     <div style="display:flex;gap:8px">
       <button id="cobrar" class="btn btn-primario btn-grande" style="flex:1">Cobrar e imprimir</button>
@@ -72,7 +74,7 @@ const MENUS = "__menus";
 const $ = id => document.getElementById(id);
 const descTipo = () => $("desc-tipo") ? $("desc-tipo").value : "monto";      // sin control de descuento = sin descuento
 const descValor = () => $("desc-valor") ? (parseInt($("desc-valor").value) || 0) : 0;
-const fmt = n => "$" + n.toLocaleString("es-CL");
+const fmt = dinero, IMPUESTO = JSON.parse(document.getElementById("moneda").textContent).impuesto;
 const normal = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 let categoria = null, carro = [], metodo = null;   // carro: {tipo: "p" producto | "m" menú, id, variante, cantidad}
 
@@ -111,7 +113,7 @@ function dibujarProductos() {
   if (verMenus) menus.filter(m => !q || coincide(m.nombre)).forEach(m => {
     grid.appendChild(tarjeta("menu", m.nombre, m.contenido.join(" · ") + (m.ahorro ? "  (ahorras " + fmt(m.ahorro) + ")" : ""), m.precio, () => agregar(m.id, false, "m"))); n++;
   });
-  if (verProds) productos.filter(p => q ? coincide(p.nombre) : (!categoria || p.categoria === categoria)).forEach(p => {
+  if (verProds) productos.filter(p => q ? (coincide(p.nombre) || coincide(p.codigo)) : (!categoria || p.categoria === categoria)).forEach(p => {
     grid.appendChild(tarjeta("", p.nombre, "", p.precio, () => agregar(p.id, false))); n++;
     if (p.var_nombre && p.var_precio !== null) { grid.appendChild(tarjeta("", p.nombre, p.var_nombre, p.var_precio, () => agregar(p.id, true))); n++; }
   });
@@ -147,8 +149,11 @@ function dibujar() {
     f.append(n, s, x, c);
     cont.appendChild(f);
   });
-  const d = descuento(sub), total = sub - d.monto;
+  const d = descuento(sub), base = sub - d.monto, imp = IMPUESTO.incluido ? 0 : Math.floor((base * IMPUESTO.pct10 + 500) / 1000);
+  const total = base + imp;       // mismo cálculo entero que el servidor (calcular_totales)
   $("subtotal").textContent = fmt(sub);
+  $("fila-imp").style.display = imp ? "flex" : "none";
+  if (imp) { $("imp-nombre").textContent = IMPUESTO.nombre + " " + (IMPUESTO.pct10 / 10) + "%"; $("imp-monto").textContent = fmt(imp); }
   if ($("fila-desc")) { $("fila-desc").style.display = d.monto ? "flex" : "none"; $("desc-monto").textContent = "-" + fmt(d.monto); }
   $("total").textContent = fmt(total);
   if (d.error) mostrar(d.error); else ocultar();

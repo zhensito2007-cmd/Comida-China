@@ -5,18 +5,26 @@ from decimal import Decimal
 from django.utils import timezone
 
 
-def fmt(n):
-    """1500 -> 1.500"""
-    return f"{n:,}".replace(",", ".")
-
-
-def calcular_totales(total, iva_pct):
-    """Los precios YA incluyen IVA. Devuelve (neto, iva, total) en pesos enteros."""
+def calcular_totales(total, iva_pct, incluido=True):
+    """Devuelve (neto, impuesto, total) en enteros. Con incluido=True el precio YA trae el impuesto (se separa del total);
+    con incluido=False se suma al precio. El impuesto sumado usa solo enteros ((base × pct×10 + 500) // 1000, redondeo
+    hacia arriba en la mitad) para que el navegador y el servidor den exactamente el mismo total."""
     total = int(total)
     if not iva_pct:
         return total, 0, total
+    if not incluido:
+        impuesto = (total * int(Decimal(str(iva_pct)) * 10) + 500) // 1000
+        return total, impuesto, total + impuesto
     neto = int((Decimal(total) / (1 + Decimal(iva_pct) / 100)).quantize(Decimal("1")))
     return neto, total - neto, total
+
+
+def etiqueta_impuesto(venta, config):
+    """«IVA 19% incluido» / «IGV 18%» según el impuesto con que se hizo la venta (si es anterior, el configurado)."""
+    pct = venta.impuesto_pct or config.iva_pct
+    pct = f"{pct:f}".rstrip("0").rstrip(".")
+    incluido = venta.impuesto_incluido
+    return f"{venta.impuesto_nombre or config.impuesto_nombre} {pct}%" + (" incluido" if incluido else "")
 
 
 def _centrar(texto, w):
@@ -30,7 +38,7 @@ def texto_boleta(venta, config):
     if config.nombre_jefe:
         L += _centrar(config.nombre_jefe, w)
     if config.rut:
-        L += _centrar("RUT: " + config.rut, w)
+        L += _centrar(f"{config.id_fiscal_etiqueta}: {config.rut}", w)
     if config.direccion:
         L += _centrar(config.direccion, w)
     if config.telefono:
@@ -52,22 +60,22 @@ def texto_boleta(venta, config):
     L.append("-" * w)
     for d in venta.detalles.all():
         L += textwrap.wrap(d.nombre, w) or [""]
-        izq = f"  {d.cantidad} x ${fmt(d.precio)}"
-        der = f"${fmt(d.subtotal)}"
+        izq = f"  {d.cantidad} x {config.dinero(d.precio)}"
+        der = config.dinero(d.subtotal)
         L.append(izq + der.rjust(max(1, w - len(izq))))
         for texto in d.contenido_lineas():
             L += textwrap.wrap(texto, w, initial_indent="    - ", subsequent_indent="      ")
     L.append("-" * w)
 
     def linea(etiqueta, valor, signo=""):
-        der = f"{signo}${fmt(valor)}"
+        der = config.dinero(valor, signo)
         return etiqueta + der.rjust(max(1, w - len(etiqueta)))
 
     if venta.descuento:
         L += [linea("Subtotal", venta.subtotal_bruto), linea("Descuento", venta.descuento, "-")]
     if venta.iva > 0:
-        pct = f"{config.iva_pct:f}".rstrip("0").rstrip(".")
-        L += [linea("Neto", venta.neto), linea(f"IVA {pct}% incluido", venta.iva)]
+        L += [linea("Neto" if venta.impuesto_incluido else "Subtotal neto", venta.neto),
+              linea(etiqueta_impuesto(venta, config), venta.iva)]
     L.append(linea("TOTAL PAGADO", venta.total))
     if venta.metodo_pago:
         L.append(f"Pago: {venta.metodo_nombre}")

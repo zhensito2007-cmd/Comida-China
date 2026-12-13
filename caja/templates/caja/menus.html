@@ -16,9 +16,9 @@
       {% for b in a.bloqueos %}<div class="aviso-menu">⚠ {{ b }}</div>{% endfor %}
       {% for b in a.avisos %}<div class="aviso-menu suave">⚠ {{ b }}</div>{% endfor %}
     </td>
-    <td class="der">{% if a.normal is not None %}{{ a.normal|peso }}{% else %}<span class="ayuda">Sin total</span>{% endif %}</td>
-    <td class="der"><b>{% if a.final is not None and not a.bloqueos %}{{ a.final|peso }}{% else %}—{% endif %}</b></td>
-    <td class="der">{% if a.ahorro %}{{ a.ahorro|peso }}{% else %}—{% endif %}</td>
+    <td class="der">{% if a.normal is not None %}{{ a.normal|peso:config_negocio }}{% else %}<span class="ayuda">Sin total</span>{% endif %}</td>
+    <td class="der"><b>{% if a.final is not None and not a.bloqueos %}{{ a.final|peso:config_negocio }}{% else %}—{% endif %}</b></td>
+    <td class="der">{% if a.ahorro %}{{ a.ahorro|peso:config_negocio }}{% else %}—{% endif %}</td>
     <td>{% if not m.activo %}<span class="badge off">Desactivado</span>{% elif a.vendible %}<span class="badge ok">Disponible</span>{% else %}<span class="badge off">No disponible</span>{% endif %}</td>
     <td class="der"><div class="fila-acciones">
       <a class="btn btn-secundario btn-chico" href="{% url 'menu_editar' m.pk %}">Editar</a>
