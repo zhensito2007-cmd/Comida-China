@@ -1189,9 +1189,26 @@ class RespaldosTests(TestCase):
             self.sql(ruta, f"DELETE FROM django_migrations WHERE app='{app}' AND name='{mig}'")
         return ruta
 
+    def _sin_0010(self, ruta):
+        """Quita también la migración 0010 (impresoras) —que depende de las anteriores— junto con sus dos tablas, para que
+        el test se concentre en la migración que de verdad está simulando que falta."""
+        self.sql(ruta, "DELETE FROM django_migrations WHERE app='caja' AND name='0010_impresoras'")
+        self.sql(ruta, "DROP TABLE caja_trabajoimpresion")
+        self.sql(ruta, "DROP TABLE caja_impresora")
+
+    def test_ultima_migracion_sin_registro_pero_con_sus_tablas_se_rechaza(self):
+        """Base completa a la que se le borró el registro de la última migración (caja.0010); sus tablas siguen ahí."""
+        ruta = self._sin_registro("sin_0010.sqlite3", ("caja", "0010_impresoras"))
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_impresora"):
+            self.r.validar_respaldo(ruta)
+        with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
+            self.r.restaurar(ruta)
+        self.assertBaseIntacta()
+
     def test_migracion_reciente_sin_registro_pero_con_sus_columnas_se_rechaza(self):
-        """Base completa a la que se le borró el registro de la última migración (caja.0009); sus columnas siguen ahí."""
+        """Base a la que se le borró el registro de caja.0009 (y 0010, que depende de ella); sus columnas siguen ahí."""
         ruta = self._sin_registro("sin_0009.sqlite3", ("caja", "0009_venta_impuesto"))
+        self._sin_0010(ruta)
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "caja_venta.impuesto_incluido"):
             self.r.validar_respaldo(ruta)
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
@@ -1202,6 +1219,7 @@ class RespaldosTests(TestCase):
         """caja.0007 crea la tabla caja_bloqueologin. Sin su registro (y sin los de las que dependen de ella) la tabla sobra."""
         ruta = self._sin_registro("sin_0007.sqlite3", ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"),
                                   ("caja", "0009_venta_impuesto"))
+        self._sin_0010(ruta)
         for tabla, cols in (("caja_config", ("id_fiscal_etiqueta", "impuesto_incluido", "impuesto_nombre", "moneda_antes",
                                              "moneda_simbolo", "separador_miles")),
                             ("caja_venta", ("impuesto_nombre", "impuesto_pct", "impuesto_incluido"))):
@@ -1220,6 +1238,7 @@ class RespaldosTests(TestCase):
         ruta = self._sin_registro("sin_0006.sqlite3", ("caja", "0006_anti_duplicado_anulacion"),
                                   ("caja", "0007_bloqueo_login"), ("caja", "0008_config_generico"),
                                   ("caja", "0009_venta_impuesto"))
+        self._sin_0010(ruta)
         self.sql(ruta, "DROP TABLE caja_bloqueologin")                 # quedan las columnas de las migraciones 0006, 0008 y 0009
         with self.assertRaisesMessage(self.r.ErrorRespaldo, "inconsistente"):
             self.r.validar_respaldo(ruta)
