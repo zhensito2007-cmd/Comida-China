@@ -1,5 +1,6 @@
 from django.conf import settings
-from django.db import models
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.functional import cached_property
 
@@ -272,3 +273,88 @@ class BloqueoLogin(models.Model):
 
     def __str__(self):
         return self.clave
+
+
+class Impresora(models.Model):
+    """Una impresora configurada. Permite varias; una puede ser la predeterminada.
+
+    `backend` es el transporte (clave registrada en caja.impresoras.base), `protocolo` el lenguaje que habla la impresora
+    (clave de caja.impresoras.renderizadores) y `parametros` lo que necesite ese backend (p. ej. {"vid": "0x04b8"}).
+    No se asume ningún modelo concreto: cada dato es lo que se configure."""
+    CODIFICACIONES = [("cp437", "CP437"), ("cp850", "CP850"), ("cp858", "CP858 (con €)"), ("cp1252", "Windows-1252")]
+
+    nombre = models.CharField(max_length=80)
+    backend = models.CharField("Tipo de conexión", max_length=30)
+    protocolo = models.CharField("Lenguaje de la impresora", max_length=20, default="escpos")
+    parametros = models.JSONField(default=dict, blank=True)
+    columnas = models.PositiveSmallIntegerField("Caracteres por línea", default=32,
+                                                validators=[MinValueValidator(16), MaxValueValidator(96)])
+    codificacion = models.CharField("Página de códigos", max_length=10, choices=CODIFICACIONES, default="cp858")
+    escpos_pagina = models.PositiveSmallIntegerField("Número ESC/POS de la página (vacío = el habitual)", null=True,
+                                                     blank=True, validators=[MaxValueValidator(255)])
+    cortar = models.BooleanField("Cortar el papel al terminar", default=True)
+    activa = models.BooleanField(default=True)
+    predeterminada = models.BooleanField(default=False)
+    creada = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "impresoras"
+        constraints = [models.UniqueConstraint(fields=["predeterminada"], condition=models.Q(predeterminada=True),
+                                               name="una_sola_impresora_predeterminada")]
+
+    def __str__(self):
+        return self.nombre
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if self.predeterminada:       # solo una predeterminada: se quita de las demás en la misma transacción
+                Impresora.objects.exclude(pk=self.pk).filter(predeterminada=True).update(predeterminada=False)
+            super().save(*args, **kwargs)
+
+    @classmethod
+    def predeterminada_actual(cls):
+        return cls.objects.filter(predeterminada=True).first()
+
+    def perfil(self):
+        from .impresoras.renderizadores import PerfilImpresion
+        return PerfilImpresion(columnas=self.columnas, codificacion=self.codificacion, escpos_pagina=self.escpos_pagina,
+                               cortar=self.cortar)
+
+
+class TrabajoImpresion(models.Model):
+    """Registro de cada intento de impresión. Es independiente de la venta: que falle no la afecta ni la modifica.
+
+    `estado` dice hasta dónde se llegó y nada más (ver caja.impresoras.resultados): «enviado» no significa «impreso»."""
+    ESTADOS = [("pendiente", "En curso"), ("enviado", "Enviado a la impresora"),
+               ("aceptado_spooler", "Aceptado por el sistema de impresión"), ("confirmado", "Impresión confirmada"),
+               ("error", "Error")]
+
+    venta = models.ForeignKey(Venta, null=True, blank=True, on_delete=models.PROTECT, related_name="trabajos_impresion")
+    impresora = models.ForeignKey(Impresora, null=True, blank=True, on_delete=models.SET_NULL, related_name="trabajos")
+    impresora_nombre = models.CharField(max_length=80, blank=True)       # copia: el historial sobrevive a la impresora
+    backend = models.CharField(max_length=30, blank=True)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="+")
+    creado = models.DateTimeField(auto_now_add=True)
+    finalizado = models.DateTimeField(null=True, blank=True)
+    estado = models.CharField(max_length=20, choices=ESTADOS, default="pendiente")
+    reimpresion = models.BooleanField(default=False)
+    clave = models.CharField("Clave anti-duplicado", max_length=64, null=True, blank=True, unique=True, editable=False)
+    codigo_error = models.CharField(max_length=30, blank=True)
+    mensaje = models.CharField(max_length=300, blank=True)               # lo que se le muestra a la persona
+    detalle = models.TextField(blank=True)                               # técnico: para diagnosticar
+    referencia = models.CharField(max_length=80, blank=True)             # p. ej. n.º de trabajo del spooler
+    reintentable = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name_plural = "trabajos de impresión"
+        constraints = [
+            # La primera impresión de una venta en una impresora no se duplica mientras no haya fallado. Las
+            # reimpresiones son siempre explícitas (reimpresion=True) y no entran en esta regla.
+            models.UniqueConstraint(fields=["venta", "impresora"], name="una_primera_impresion_por_venta",
+                                    condition=models.Q(reimpresion=False) & ~models.Q(estado="error")),
+        ]
+
+    def __str__(self):
+        return f"Impresión #{self.pk} ({self.estado})"
