@@ -12,8 +12,8 @@ from django.utils import timezone
 from .boleta import texto_boleta
 from .impresoras import base, renderizadores, servicio
 from .impresoras.documento import Documento, Par, Separador, Texto, Vacia, documento_comprobante
-from .impresoras.renderizadores import (ESC, GS, PerfilImpresion, RenderizadorEscPos, RenderizadorTexto, codificar,
-                                        lineas_del_documento)
+from .impresoras.renderizadores import (CargaDocumento, ESC, GS, PerfilImpresion, RenderizadorDocumento, RenderizadorEscPos,
+                                        RenderizadorTexto, codificar, lineas_del_documento)
 from .impresoras.resultados import (CodigoError, Diagnostico, ErrorImpresion, EstadoImpresora, EstadoTrabajo,
                                     ResultadoEnvio, clasificar_excepcion)
 from .models import Config, DetalleVenta, Impresora, TrabajoImpresion, Venta
@@ -632,3 +632,134 @@ class MigracionImpresorasTests(TransactionTestCase):
         MigrationExecutor(connection).migrate([self.ANTES])           # revertir elimina solo las tablas nuevas
         MigrationExecutor(connection).migrate([self.DESPUES])
         self.assertEqual((Venta.objects.count(), Config.objects.get().imp_vid), (1, "0x1"))
+
+
+# ---------------------------------------------------------------- formato «documento»: backends que dibujan por su cuenta
+class BackendDocumentoFalso(BackendFalso):
+    """Imita lo que hará un backend de controlador (GDI): recorre el Documento y «dibuja» respetando alineación y
+    tamaño. No usa ninguna biblioteca ni toca Windows: solo demuestra que el contrato lo permite."""
+    clave = "falso_doc"
+    nombre = "Falso (documento)"
+
+    def __init__(self, **kw):
+        super().__init__(formatos=("documento",), **kw)
+        self.dibujado = []
+
+    def enviar(self, impresora, carga, nombre_trabajo=""):
+        for l in carga.documento.lineas:
+            if isinstance(l, Texto):
+                self.dibujado.append(("texto", l.texto, l.alinear, l.negrita, l.grande))
+            elif isinstance(l, Par):
+                self.dibujado.append(("par", l.izq, l.der, l.negrita, l.grande))
+            elif isinstance(l, Separador):
+                self.dibujado.append(("separador", l.caracter))
+        return super().enviar(impresora, carga, nombre_trabajo)
+
+
+class FormatoDocumentoTests(TestCase):
+    """El backend puede recibir el Documento neutro (no solo texto o bytes) y ambos caminos conviven sin tocar ventas."""
+
+    def preparar(self):
+        self.bytes_, self.doc_ = BackendFalso(), BackendDocumentoFalso()
+        for b in (self.bytes_, self.doc_):
+            base.registrar_backend(b, reemplazar=True)
+            self.addCleanup(base.desregistrar_backend, b.clave)
+        self.imp_escpos = Impresora.objects.create(nombre="Térmica", backend="falso", protocolo="escpos", columnas=32,
+                                                   predeterminada=True)
+        self.imp_doc = Impresora.objects.create(nombre="Controlador", backend="falso_doc", protocolo="documento",
+                                                columnas=48)
+
+    def test_el_renderizador_documento_no_aplana_nada(self):
+        doc = Documento((Texto("TOTAL", alinear="centro", negrita=True, grande=True), Par("Neto", "$1", negrita=True),
+                         Separador("="), Vacia()))
+        perfil = PerfilImpresion(columnas=40)
+        carga = RenderizadorDocumento().render(doc, perfil)
+        self.assertIsInstance(carga, CargaDocumento)
+        self.assertIs(carga.documento, doc)
+        self.assertEqual(carga.perfil, perfil)
+        self.assertEqual(carga.documento.lineas[0], Texto("TOTAL", alinear="centro", negrita=True, grande=True))
+        # el camino de texto, en cambio, ya no distingue alineación, negrita ni tamaño: solo quedan espacios
+        plano = RenderizadorTexto().render(doc, perfil)
+        self.assertIsInstance(plano, str)
+        self.assertNotIsInstance(plano, CargaDocumento)
+
+    def test_los_tres_protocolos_estan_registrados(self):
+        self.assertEqual(renderizadores.protocolos_disponibles(), ["documento", "escpos", "texto"])
+        self.assertEqual(renderizadores.obtener_renderizador("documento").formato, "documento")
+
+    def test_un_backend_de_documento_recibe_el_documento_del_comprobante(self):
+        self.preparar()
+        v = hacer_venta(descuento=500, nota="Mesa 2")
+        t = servicio.imprimir_comprobante(v, self.imp_doc)
+        self.assertEqual(t.estado, "enviado")
+        carga, nombre = self.doc_.recibido[0]
+        self.assertIsInstance(carga, CargaDocumento)
+        self.assertEqual(carga.documento, documento_comprobante(v, Config.actual()))     # el documento completo, intacto
+        self.assertEqual(carga.perfil, self.imp_doc.perfil())
+        self.assertEqual(carga.perfil.columnas, 48)
+        self.assertEqual(nombre, f"Comprobante N° {v.pk}")
+
+    def test_el_backend_de_documento_ve_alineacion_y_estructura_que_el_texto_pierde(self):
+        self.preparar()
+        servicio.imprimir_comprobante(hacer_venta(), self.imp_doc)
+        tipos = {op[0] for op in self.doc_.dibujado}
+        self.assertEqual(tipos, {"texto", "par", "separador"})
+        self.assertIn("centro", {op[2] for op in self.doc_.dibujado if op[0] == "texto"})
+        pares = [op for op in self.doc_.dibujado if op[0] == "par"]
+        self.assertIn(("par", "TOTAL PAGADO", "$11.900", False, False), pares)      # etiqueta y valor, sin relleno de espacios
+
+    def test_ambos_caminos_conviven_con_la_misma_venta(self):
+        self.preparar()
+        v = hacer_venta()
+        antes = (Venta.objects.values().get(pk=v.pk), list(DetalleVenta.objects.values()))
+        a = servicio.imprimir_comprobante(v, self.imp_escpos)
+        b = servicio.imprimir_comprobante(v, self.imp_doc)
+        self.assertEqual((a.estado, b.estado), ("enviado", "enviado"))
+        self.assertEqual((a.impresora, b.impresora), (self.imp_escpos, self.imp_doc))
+        # el camino ESC/POS sigue entregando exactamente los mismos bytes que el renderizador
+        esperado = RenderizadorEscPos().render(documento_comprobante(v, Config.actual()), self.imp_escpos.perfil())
+        self.assertEqual(self.bytes_.recibido[0][0], esperado)
+        # y los dos salen del MISMO documento
+        self.assertEqual(self.doc_.recibido[0][0].documento, documento_comprobante(v, Config.actual()))
+        # la venta no se tocó
+        self.assertEqual((Venta.objects.values().get(pk=v.pk), list(DetalleVenta.objects.values())), antes)
+        self.assertEqual(Venta.objects.count(), 1)
+
+    def test_el_servicio_trata_igual_a_los_tres_formatos(self):
+        """Mismo servicio, mismo registro de trabajos y misma regla anti-duplicados, sea cual sea el formato."""
+        self.preparar()
+        v = hacer_venta()
+        for imp in (self.imp_escpos, self.imp_doc):
+            t1 = servicio.imprimir_comprobante(v, imp)
+            t2 = servicio.imprimir_comprobante(v, imp)
+            self.assertEqual(t1.pk, t2.pk)
+        self.assertEqual((len(self.bytes_.recibido), len(self.doc_.recibido)), (1, 1))
+        self.assertEqual(TrabajoImpresion.objects.count(), 2)
+
+    def test_formato_incompatible_en_los_dos_sentidos(self):
+        self.preparar()
+        v = hacer_venta()
+        Impresora.objects.filter(pk=self.imp_doc.pk).update(protocolo="escpos")          # bytes → backend de documento
+        t = servicio.imprimir_comprobante(v, Impresora.objects.get(pk=self.imp_doc.pk))
+        self.assertEqual(t.codigo_error, "formato_incompatible")
+        Impresora.objects.filter(pk=self.imp_escpos.pk).update(protocolo="documento")    # documento → backend de bytes
+        t = servicio.imprimir_comprobante(v, Impresora.objects.get(pk=self.imp_escpos.pk))
+        self.assertEqual(t.codigo_error, "formato_incompatible")
+        self.assertEqual((self.bytes_.recibido, self.doc_.recibido), ([], []))
+
+    def test_error_de_un_backend_de_documento_se_clasifica_igual(self):
+        self.preparar()
+        self.doc_.error = PermissionError("sin acceso a la impresora")
+        t = servicio.imprimir_comprobante(hacer_venta(), self.imp_doc)
+        self.assertEqual((t.estado, t.codigo_error), ("error", "sin_permisos"))
+
+    def test_el_renderizador_escpos_no_cambio(self):
+        """Regresión byte a byte: inicializar, página 858, texto, avance de 6 y corte."""
+        doc = Documento((Texto("Hola"),))
+        self.assertEqual(RenderizadorEscPos().render(doc, PerfilImpresion(columnas=32)),
+                         b"\x1b@\x1bt\x13Hola\n\x1bd\x06\x1dV\x00")
+
+    def test_la_logica_de_ventas_no_conoce_los_backends(self):
+        import inspect
+        from . import views
+        self.assertNotIn("impresoras", inspect.getsource(views))

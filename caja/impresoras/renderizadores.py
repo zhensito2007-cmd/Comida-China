@@ -1,7 +1,9 @@
 """Renderizadores: convierten un Documento en lo que entiende el destino.
 
-    texto   → str      (controlador de Windows, navegador, pruebas)
-    escpos  → bytes    (térmicas ESC/POS)
+    texto     → str             (navegador, pruebas): una sola cadena; la alineación pasa a ser espacios y se pierde el tamaño
+    escpos    → bytes           (térmicas ESC/POS)
+    documento → CargaDocumento  (backends que dibujan ellos mismos, p. ej. impresoras con controlador de Windows/GDI):
+                                reciben el Documento neutro entero, con alineación, negrita y tamaño, y deciden cómo pintarlo
 
 Otros lenguajes (CPCL, TSPL, ZPL, propietarios…) se agregan registrando otro renderizador; nada más cambia.
 Ambos reparten el documento en las mismas líneas (`lineas_del_documento`), así que no pueden diferir en el contenido."""
@@ -9,7 +11,7 @@ import textwrap
 import unicodedata
 from dataclasses import dataclass
 
-from .documento import Par, Separador, Texto, Vacia
+from .documento import Documento, Par, Separador, Texto, Vacia
 from .resultados import CodigoError, ErrorImpresion
 
 ESC, GS = b"\x1b", b"\x1d"
@@ -132,7 +134,25 @@ class RenderizadorEscPos(Renderizador):
         return bytes(b)
 
 
-_RENDERIZADORES = {r.protocolo: r for r in (RenderizadorTexto(), RenderizadorEscPos())}
+@dataclass(frozen=True)
+class CargaDocumento:
+    """Lo que recibe un backend de formato «documento»: el contenido sin aplanar y el perfil de la impresora.
+    `perfil.columnas` es solo una referencia de ancho (p. ej. para partir líneas con una fuente monoespaciada); un backend
+    que dibuja con el controlador mide el papel real. La codificación y la página de códigos no le sirven."""
+    documento: Documento
+    perfil: PerfilImpresion
+
+
+class RenderizadorDocumento(Renderizador):
+    """No convierte nada: entrega el Documento tal cual. Es lo que permite un backend que renderice por su cuenta."""
+    protocolo = "documento"
+    formato = "documento"
+
+    def render(self, documento, perfil):
+        return CargaDocumento(documento, perfil)
+
+
+_RENDERIZADORES = {r.protocolo: r for r in (RenderizadorTexto(), RenderizadorEscPos(), RenderizadorDocumento())}
 
 
 def registrar_renderizador(renderizador):

@@ -1,6 +1,6 @@
 """Interfaz común de los backends de impresión y su registro.
 
-Un backend es solo un TRANSPORTE: recibe lo que produjo el renderizador (bytes o texto) y lo entrega. No arma comprobantes
+Un backend es solo un TRANSPORTE: recibe lo que produjo el renderizador (bytes, texto o el Documento neutro) y lo entrega. No arma comprobantes
 ni conoce ventas. Para agregar uno (Windows, red, USB, serie…) basta una clase que cumpla esta interfaz y registrarla;
 la lógica de ventas no cambia."""
 from .resultados import CodigoError, Diagnostico, ErrorImpresion, EstadoImpresora, EstadoTrabajo
@@ -9,7 +9,8 @@ from .resultados import CodigoError, Diagnostico, ErrorImpresion, EstadoImpresor
 class Backend:
     clave = ""                                  # identificador estable que se guarda en Impresora.backend
     nombre = ""                                 # nombre para mostrar
-    formatos = ("bytes",)                       # lo que acepta: «bytes» (ESC/POS…) y/o «texto» (controlador)
+    formatos = ("bytes",)                       # lo que acepta: «bytes» (ESC/POS…), «texto» o «documento» (CargaDocumento:
+                                                # el Documento neutro, para backends que dibujan con alineación y tamaños)
     niveles = (EstadoTrabajo.ENVIADO,)          # lo más alto que puede garantizar; el servicio no acepta más que esto
 
     def validar_parametros(self, parametros):
