@@ -55,6 +55,8 @@ class CodigoError(str, Enum):
     PROTOCOLO_NO_SOPORTADO = "protocolo_no_soportado"
     FORMATO_INCOMPATIBLE = "formato_incompatible"      # el protocolo produce bytes y el backend solo acepta texto (o al revés)
     DESTINO_NO_ENCONTRADO = "destino_no_encontrado"    # la impresora, el puerto o el dispositivo no está
+    IMPRESORA_NO_LISTA = "impresora_no_lista"          # existe, pero el sistema informa que no puede imprimir ahora
+                                                       # (desconectada, en pausa, sin papel, tapa abierta…)
     CONEXION_RECHAZADA = "conexion_rechazada"
     TIEMPO_AGOTADO = "tiempo_agotado"
     SIN_PERMISOS = "sin_permisos"

@@ -2,3 +2,4 @@ Django>=5.0,<7
 python-escpos
 pyusb
 whitenoise
+pywin32>=312; sys_platform == "win32"
