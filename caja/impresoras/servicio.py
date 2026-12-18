@@ -15,6 +15,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from ..models import Config, Impresora, TrabajoImpresion
+from . import windows  # noqa: F401  (al importarse registra los backends windows_raw y windows_driver)
 from .base import obtener_backend
 from .documento import documento_comprobante
 from .renderizadores import obtener_renderizador
